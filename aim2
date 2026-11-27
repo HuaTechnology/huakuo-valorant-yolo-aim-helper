@@ -1,0 +1,21 @@
+#!/bin/bash
+# aim2 — v2 统一入口（无需手动设 PYTHONPATH）
+#   aim2                 = 打开桌面控制台并开启瞄准（等同 gui --aim）
+#   aim2 run             = 纯终端 HUD 运行
+#   aim2 doctor          = 环境/模型/串口体检
+#   aim2 selftest        = 8 秒闭环自检，直接说明为什么不动/不开火
+#   aim2 gui             = 桌面控制台
+#   aim2 config show     = 查看参数
+#   aim2 link-test       = 与 ESP32 固件对话
+# 其它子命令: models sim bench autotune replay record calibrate version
+set -u
+cd "$HOME/dma" || exit 1
+export PYTHONPATH="$HOME/dma/src"
+export ORT_DISABLE_TELEMETRY=1
+PY="$HOME/dma/.venv/bin/python"
+[ -x "$PY" ] || { echo "!! 找不到 venv: $PY"; exit 1; }
+if [ $# -eq 0 ]; then
+  # 无参数 = 打开桌面控制台并直接开启瞄准（v1 时代 aim 的行为）
+  exec "$PY" -m dma.cli gui --aim
+fi
+exec "$PY" -m dma.cli "$@"
