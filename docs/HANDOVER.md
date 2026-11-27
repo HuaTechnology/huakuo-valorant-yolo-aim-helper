@@ -150,24 +150,42 @@ aim config set output.gain <打印值>
 | 围着目标画圈 / 来回扫 | 环路增益 > 1（相位滞后 + 过冲） | `aim.kp_far` 每次降 0.1 |
 | 画圈且方向固定 | 延迟拆分错，`apply_s` 被低估 | `aim.latency_split` 改回 0.5 |
 
-当前基线（2026-11-28 实测定稿）：
+### 当前基线（2026-11-28 定稿，实测最好）
 
+```yaml
+output.gain          3.0      # 不要动：动它等于改环路增益
+aim.latency_split    0.8
+aim.kp_far           0.85
+aim.kp_near          0.5
+aim.kd               0.1
+aim.lead_gain        0.9
+aim.lead_max         70
+aim.deadzone         1.0
+aim.max_step         112.08
+tracker.meas_noise   20.0     # 高平滑，抗抖
+tracker.iou_thr      0.6
+policy.switch_margin 70
+policy.min_hits      1
+policy.coast_s       0.1
+policy.fov_radius    570
+fire.radius          9.0
+fire.dwell_s         0.04
 ```
-output.gain = 5.0    aim.latency_split = 0.5    aim.kp_far = 0.35
-aim.lead_gain = 0.4  aim.lead_max = 40          aim.kd = 0.25
-aim.deadzone = 2.2   tracker.meas_noise = 5.0   fire.radius = 14
-fire.dwell_s = 0.06  tracker.iou_thr = 0.35     vision.conf = 0.37
-```
 
-历史快照（`git tag` 可回滚）：
+**实测证据**（`out/telemetry/` 会话，同一台机器）：
 
-| tag | 状态 | 关键值 |
-|---|---|---|
-| `good-2026-11-28` | 第一次进步：能锁住，震荡偏大 | kp_far 0.42 / kd 0.18 / deadzone 1.6 |
-| `good-2026-11-28b` | 第二次进步：震荡更小 | kp_far 0.35 / kd 0.25 / deadzone 2.2 |
+| 配置 | p50 误差 | p95 | 开火/分钟 |
+|---|---|---|---|
+| **本基线** | **6.4px** | 121px | **12** |
+| 实验版 c（meas_noise 11 / kp 0.35） | 12.7px | 55px | 2 |
+| 实验版 d（kp 0.48 / lead 0.55） | 13.2px | 81px | 4 |
 
-回滚到某个快照：`cd ~/dma && git checkout <tag> -- configs/settings.json`（只回配置）
-或 `git checkout <tag> -- .`（连代码一起）。
+⚠️ **教训**：2026-11-28 试了 6 轮调参，每一轮修一个症状、破坏另一个，
+最终全部回滚。原因是环路增益 = kp × (gain/换算) × (真实延迟/假设延迟)，
+三个量乘在一起，单改一个必然顾此失彼。**除非有会话数据证明某一项明显更差，否则不要动。**
+
+历史 tag（可回滚，但已实测不如基线）：`good-2026-11-28` / `b` / `c` / `d`，
+回滚基线：`revert-pre-2026-11-28`。
 
 **这套的含义**：单位换算是对的、延迟假设是对的、增益偏保守（宁可稳）。
 嫌甩枪慢 → 只加 `kp_far`（+0.05 一档）；嫌晃 → 只降 `kp_far` 或加 `kd`。
