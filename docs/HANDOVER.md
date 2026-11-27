@@ -153,10 +153,21 @@ aim config set output.gain <打印值>
 当前基线（2026-11-28 实测定稿）：
 
 ```
-output.gain = 5.0    aim.latency_split = 0.5    aim.kp_far = 0.42
-aim.lead_gain = 0.5  aim.lead_max = 40          aim.kd = 0.18
-aim.deadzone = 1.6   tracker.meas_noise = 5.0   fire.radius = 14
+output.gain = 5.0    aim.latency_split = 0.5    aim.kp_far = 0.35
+aim.lead_gain = 0.4  aim.lead_max = 40          aim.kd = 0.25
+aim.deadzone = 2.2   tracker.meas_noise = 5.0   fire.radius = 14
+fire.dwell_s = 0.06  tracker.iou_thr = 0.35     vision.conf = 0.37
 ```
+
+历史快照（`git tag` 可回滚）：
+
+| tag | 状态 | 关键值 |
+|---|---|---|
+| `good-2026-11-28` | 第一次进步：能锁住，震荡偏大 | kp_far 0.42 / kd 0.18 / deadzone 1.6 |
+| `good-2026-11-28b` | 第二次进步：震荡更小 | kp_far 0.35 / kd 0.25 / deadzone 2.2 |
+
+回滚到某个快照：`cd ~/dma && git checkout <tag> -- configs/settings.json`（只回配置）
+或 `git checkout <tag> -- .`（连代码一起）。
 
 **这套的含义**：单位换算是对的、延迟假设是对的、增益偏保守（宁可稳）。
 嫌甩枪慢 → 只加 `kp_far`（+0.05 一档）；嫌晃 → 只降 `kp_far` 或加 `kd`。
