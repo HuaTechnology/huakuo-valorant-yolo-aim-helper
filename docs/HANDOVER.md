@@ -150,42 +150,46 @@ aim config set output.gain <打印值>
 | 围着目标画圈 / 来回扫 | 环路增益 > 1（相位滞后 + 过冲） | `aim.kp_far` 每次降 0.1 |
 | 画圈且方向固定 | 延迟拆分错，`apply_s` 被低估 | `aim.latency_split` 改回 0.5 |
 
-### 当前基线（2026-11-28 定稿，实测最好）
+### 当前基线 = 唯一经过长时间实测验证的配置（2026-11-28 定稿）
 
 ```yaml
-output.gain          3.0      # 不要动：动它等于改环路增益
-aim.latency_split    0.8
-aim.kp_far           0.85
-aim.kp_near          0.5
-aim.kd               0.1
-aim.lead_gain        0.9
-aim.lead_max         70
-aim.deadzone         1.0
-aim.max_step         112.08
-tracker.meas_noise   20.0     # 高平滑，抗抖
-tracker.iou_thr      0.6
-policy.switch_margin 70
-policy.min_hits      1
-policy.coast_s       0.1
-policy.fov_radius    570
-fire.radius          9.0
-fire.dwell_s         0.04
+vision.conf          0.37       tracker.meas_noise  20.0     tracker.iou_thr  0.6
+aim.latency_split    0.8        aim.kp_far          0.85     aim.kd           0.1
+aim.deadzone         1.0        aim.lead_gain       0.9      aim.lead_max     70
+aim.max_step         112.08     output.gain         3.0
+policy.fov_radius    570        policy.switch_margin 70      policy.coast_s   0.1
+policy.min_hits      1         fire.radius         9.0      fire.dwell_s     0.04
+runtime.max_infer_age_s 0.12   vision.intra_threads 2
 ```
 
-**实测证据**（`out/telemetry/` 会话，同一台机器）：
+**证据**：这组参数在 2026-11-22 累计运行 **4.6 小时**（7 个会话、16572 秒），
+实测 `误差 p50 = 5.0px / p95 = 28.5px`，是所有跑过的配置里最好的。
+今天（11-28）试的 6 组，p50 在 6.4~42px 之间，没有一组超过它。
 
-| 配置 | p50 误差 | p95 | 开火/分钟 |
-|---|---|---|---|
-| **本基线** | **6.4px** | 121px | **12** |
-| 实验版 c（meas_noise 11 / kp 0.35） | 12.7px | 55px | 2 |
-| 实验版 d（kp 0.48 / lead 0.55） | 13.2px | 81px | 4 |
+#### 如何从历史会话倒推配置（重要工具）
 
-⚠️ **教训**：2026-11-28 试了 6 轮调参，每一轮修一个症状、破坏另一个，
-最终全部回滚。原因是环路增益 = kp × (gain/换算) × (真实延迟/假设延迟)，
-三个量乘在一起，单改一个必然顾此失彼。**除非有会话数据证明某一项明显更差，否则不要动。**
+每个会话文件的**第一行是 `header`，里面完整记录了当时的全部参数**：
 
-历史 tag（可回滚，但已实测不如基线）：`good-2026-11-28` / `b` / `c` / `d`，
-回滚基线：`revert-pre-2026-11-28`。
+```bash
+cd ~/dma && python - <<'EOF'
+import gzip,json,glob
+f=sorted(glob.glob('out/telemetry/*.gz'))[-1]
+print(json.loads(gzip.open(f,'rt').readline())['settings'])
+EOF
+```
+
+所以「记不清当时是什么配置」这类问题**永远可以查证**，不需要猜。
+
+#### 历史 tag
+
+| tag | 含义 |
+|---|---|
+| `VERIFIED-best` | ★ 当前基线（4.6 小时验证） |
+| `state-B-pretoday` | 同上（别名） |
+| `flash-version-A` | 我按记忆重建的「闪烁版」，**未经验证，不如基线** |
+| `good-2026-11-28`/`b`/`c`/`d` | 今天 4 次实验，实测均不如基线 |
+
+回滚基线：`git checkout VERIFIED-best -- configs/settings.json`
 
 **这套的含义**：单位换算是对的、延迟假设是对的、增益偏保守（宁可稳）。
 嫌甩枪慢 → 只加 `kp_far`（+0.05 一档）；嫌晃 → 只降 `kp_far` 或加 `kd`。
