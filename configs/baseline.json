@@ -12,8 +12,8 @@
     "reconnect_s": 1.0
   },
   "vision": {
-    "model": "models/sjz320v8_kenny.onnx",
-    "conf": 0.18783783783783783,
+    "model": "models/7-wa-v26s-320x.onnx",
+    "conf": 0.19,
     "iou": 0.45,
     "max_det": 32,
     "letterbox": "auto",
@@ -23,16 +23,27 @@
     ],
     "intra_threads": 2,
     "roi": "off",
-    "head_mode": "auto",
+    "head_mode": "ratio",
     "roi_size": 512,
     "target_classes": [
       "body",
-      "head"
+      "head",
+      "st",
+      "person",
+      "enemy",
+      "target"
     ],
     "ignore_classes": [
       "teammate",
       "ai",
-      "crosshair"
+      "crosshair",
+      "qiu",
+      "dj",
+      "fyb",
+      "sg1",
+      "sg2",
+      "sg3",
+      "sg4"
     ]
   },
   "tracker": {
@@ -40,8 +51,8 @@
     "iou_thr": 0.25,
     "max_age": 12,
     "accel_noise": 3000.0,
-    "meas_noise": 9.0,
-    "size_noise": 6.0
+    "meas_noise": 12.0,
+    "size_noise": 15.0
   },
   "aim": {
     "controller": "predictive",
@@ -69,7 +80,7 @@
   "policy": {
     "fov_radius": 550.0,
     "lock_radius": 59.45945945945946,
-    "switch_margin": 70.0,
+    "switch_margin": 100.0,
     "coast_s": 0.1,
     "head_bonus": 28.0,
     "top_mask": 0.08,

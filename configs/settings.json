@@ -27,12 +27,23 @@
     "roi_size": 512,
     "target_classes": [
       "body",
-      "head"
+      "head",
+      "st",
+      "person",
+      "enemy",
+      "target"
     ],
     "ignore_classes": [
       "teammate",
       "ai",
-      "crosshair"
+      "crosshair",
+      "qiu",
+      "dj",
+      "fyb",
+      "sg1",
+      "sg2",
+      "sg3",
+      "sg4"
     ]
   },
   "tracker": {
