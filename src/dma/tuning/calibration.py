@@ -114,10 +114,15 @@ def suggest(settings: Settings, report: Dict[str, object]) -> List[str]:
         tips.append("output.report_hz 偏低：HID 报告率决定了子帧平滑度，建议 ≥250")
     if settings.runtime.control_hz < 120:
         tips.append("runtime.control_hz 偏低：控制律按速率归一化，但高频率能减小量化台阶")
-    if settings.output.gain > 1.2:
+    # gain 的语义：MotionPlanner.add() 里 acc += px * gain，累加的是鼠标计数，
+    # 所以 gain 必须等于「游戏灵敏度下的 counts/px」。写成「保持 1.0」是错的：
+    # 绝大多数游戏 1px 需要 2~10 个计数，gain=1.0 会让环路欠校正 2~10 倍，
+    # 表现就是「不吸附、迟迟不开枪」。这个值只能实测。
+    if not 1.5 <= settings.output.gain <= 12.0:
         tips.append(
-            f"output.gain={settings.output.gain}：v2 的输出已经是屏幕像素位移，"
-            "放大倍数会直接乘进环路增益（>1.2 会把 kp 推过 1 的稳定边界），建议保持 1.0"
+            f"output.gain={settings.output.gain} 可能未标定：它等于「移动 1 屏幕像素所需"
+            "的鼠标计数」（多数游戏 2~10）。偏小 → 不吸附/追不上；偏大 → 画圈过冲。"
+            "请用 `aim calibrate gain` 实测后填入"
         )
     if settings.vision.conf < 0.2:
         tips.append(f"vision.conf={settings.vision.conf} 偏低，HUD 头像等误检会变多，可先试 0.30")

@@ -56,8 +56,8 @@
   },
   "aim": {
     "controller": "predictive",
-    "kp_near": 0.45,
-    "kp_far": 0.55,
+    "kp_near": 0.5,
+    "kp_far": 0.85,
     "near_px": 26.0,
     "far_px": 260.0,
     "ki": 0.05,
@@ -91,7 +91,7 @@
   },
   "fire": {
     "mode": "single",
-    "radius": 14.0,
+    "radius": 9.0,
     "inset": 0.06,
     "dwell_s": 0.04,
     "cooldown_s": 0.21621621621621623,
@@ -103,7 +103,7 @@
     "port": "auto",
     "baud": 921600,
     "report_hz": 500,
-    "gain": 4.0,
+    "gain": 3.0,
     "max_per_report": 127,
     "heartbeat_ms": 100,
     "write_timeout_s": 0.02,
