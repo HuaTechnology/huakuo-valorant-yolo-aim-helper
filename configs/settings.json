@@ -12,7 +12,7 @@
     "reconnect_s": 1.0
   },
   "vision": {
-    "model": "models/7-wa-v26s-320x.onnx",
+    "model": "models/sjz320v8_kenny.onnx",
     "conf": 0.18783783783783783,
     "iou": 0.45,
     "max_det": 32,
@@ -23,15 +23,11 @@
     ],
     "intra_threads": 2,
     "roi": "off",
-    "head_mode": "ratio",
+    "head_mode": "auto",
     "roi_size": 512,
     "target_classes": [
       "body",
-      "head",
-      "st",
-      "person",
-      "enemy",
-      "target"
+      "head"
     ],
     "ignore_classes": [
       "teammate",
