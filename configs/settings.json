@@ -13,7 +13,7 @@
   },
   "vision": {
     "model": "models/7-wa-v26s-320x.onnx",
-    "conf": 0.37,
+    "conf": 0.45,
     "iou": 0.45,
     "max_det": 32,
     "letterbox": "auto",
@@ -50,7 +50,7 @@
   "aim": {
     "controller": "predictive",
     "kp_near": 0.5,
-    "kp_far": 0.85,
+    "kp_far": 0.95,
     "near_px": 26.0,
     "far_px": 260.0,
     "ki": 0.05,
@@ -63,7 +63,7 @@
     "latency_split": 0.8,
     "latency_window": 45,
     "latency_min_conf": 0.5,
-    "max_step": 112.08,
+    "max_step": 145.0,
     "max_accel": 0.0,
     "deadzone": 1.0,
     "deadzone_exit": 5.0,
@@ -78,7 +78,7 @@
     "head_bonus": 28.0,
     "top_mask": 0.08,
     "bottom_mask": 0.12,
-    "head_ratio": 0.1386,
+    "head_ratio": 0.2,
     "prefer_head": true,
     "min_hits": 1
   },
