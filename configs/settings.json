@@ -44,7 +44,7 @@
     "iou_thr": 0.6,
     "max_age": 12,
     "accel_noise": 3000.0,
-    "meas_noise": 20.0,
+    "meas_noise": 14.0,
     "size_noise": 6.0
   },
   "aim": {
@@ -67,7 +67,7 @@
     "max_accel": 0.0,
     "deadzone": 1.0,
     "deadzone_exit": 5.0,
-    "output_ema": 0.9,
+    "output_ema": 0.75,
     "settle_px": 7.0
   },
   "policy": {
@@ -78,7 +78,7 @@
     "head_bonus": 28.0,
     "top_mask": 0.08,
     "bottom_mask": 0.12,
-    "head_ratio": 0.2,
+    "head_ratio": 0.17,
     "prefer_head": true,
     "min_hits": 1
   },
