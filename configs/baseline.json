@@ -36,14 +36,7 @@
     "ignore_classes": [
       "teammate",
       "ai",
-      "crosshair",
-      "qiu",
-      "dj",
-      "fyb",
-      "sg1",
-      "sg2",
-      "sg3",
-      "sg4"
+      "crosshair"
     ]
   },
   "tracker": {

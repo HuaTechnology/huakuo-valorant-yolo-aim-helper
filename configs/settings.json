@@ -62,10 +62,10 @@
     "latency_prior_s": 0.033,
     "latency_split": 0.8,
     "latency_window": 45,
-    "latency_min_conf": 0.2,
-    "max_step": 140.0,
+    "latency_min_conf": 0.5,
+    "max_step": 112.08,
     "max_accel": 0.0,
-    "deadzone": 1.5,
+    "deadzone": 1.0,
     "deadzone_exit": 5.0,
     "output_ema": 0.9,
     "settle_px": 7.0
@@ -84,7 +84,7 @@
   },
   "fire": {
     "mode": "single",
-    "radius": 16.0,
+    "radius": 9.0,
     "inset": 0.06,
     "dwell_s": 0.04,
     "cooldown_s": 0.21621621621621623,
