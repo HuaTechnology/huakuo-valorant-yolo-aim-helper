@@ -13,7 +13,7 @@
   },
   "vision": {
     "model": "models/7-wa-v26s-320x.onnx",
-    "conf": 0.37,
+    "conf": 0.18783783783783783,
     "iou": 0.45,
     "max_det": 32,
     "letterbox": "auto",
@@ -41,10 +41,10 @@
   },
   "tracker": {
     "enabled": true,
-    "iou_thr": 0.6,
+    "iou_thr": 0.25,
     "max_age": 12,
     "accel_noise": 3000.0,
-    "meas_noise": 20.0,
+    "meas_noise": 3.5,
     "size_noise": 6.0
   },
   "aim": {
@@ -60,7 +60,7 @@
     "lead_gain": 0.9,
     "lead_max": 70.0,
     "latency_prior_s": 0.033,
-    "latency_split": 0.8,
+    "latency_split": 0.5,
     "latency_window": 45,
     "latency_min_conf": 0.5,
     "max_step": 112.08,
@@ -71,7 +71,7 @@
     "settle_px": 7.0
   },
   "policy": {
-    "fov_radius": 570.0,
+    "fov_radius": 550.0,
     "lock_radius": 59.45945945945946,
     "switch_margin": 70.0,
     "coast_s": 0.1,
