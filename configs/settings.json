@@ -12,8 +12,8 @@
     "reconnect_s": 1.0
   },
   "vision": {
-    "model": "models/7-wa-v26s-640x.onnx",
-    "conf": 0.3,
+    "model": "models/7-wa-v26s-320x.onnx",
+    "conf": 0.32,
     "iou": 0.45,
     "max_det": 32,
     "letterbox": "auto",
@@ -49,7 +49,7 @@
   },
   "aim": {
     "controller": "predictive",
-    "kp_near": 0.32,
+    "kp_near": 0.22,
     "kp_far": 0.55,
     "near_px": 40.0,
     "far_px": 260.0,
