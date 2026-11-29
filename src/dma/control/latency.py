@@ -127,7 +127,7 @@ class LatencyEstimator:
         # plain P loop on a delayed integrator, i.e. a limit cycle around the
         # target — exactly the "oscillates but never hits" symptom.
         floor_s = max(0.020, frame_dt * 1.2)
-        candidate = clamp(best_m * frame_dt, floor_s, 0.25)
+        candidate = clamp(best_m * frame_dt, floor_s, 0.12)   # 上限 120ms：采集+推理+串口不可能更慢，超过就是误估
         too_few = n < 40
         jump = abs(candidate - self.loop_s) > max(0.05, 0.6 * self.loop_s)
         if conf < self.min_conf or too_few or jump:
@@ -135,7 +135,7 @@ class LatencyEstimator:
             self.confidence = conf * 0.5 if conf >= self.min_conf else conf
             return
         self.loop_s = float(clamp((1.0 - self.smoothing) * self.loop_s + self.smoothing * candidate,
-                                  floor_s, 0.25))
+                                  floor_s, 0.12))
 
     # ------------------------------------------------------------------
     def estimate(self) -> LatencyEstimate:
