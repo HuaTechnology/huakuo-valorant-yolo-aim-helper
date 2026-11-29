@@ -73,11 +73,11 @@
     "settle_px": 7.0
   },
   "policy": {
-    "fov_radius": 620.0,
+    "fov_radius": 400.0,
     "lock_radius": 59.45945945945946,
-    "switch_margin": 70.0,
+    "switch_margin": 220.0,
     "coast_s": 0.15,
-    "head_bonus": 28.0,
+    "head_bonus": 34.0,
     "top_mask": 0.08,
     "bottom_mask": 0.12,
     "head_ratio": 0.15,
@@ -92,9 +92,10 @@
   },
   "fire": {
     "mode": "single",
-    "radius": 9.0,
+    "radius": 7.0,
     "inset": 0.06,
-    "dwell_s": 0.08,
+    "lead_s": 0.008,
+    "dwell_s": 0.06,
     "cooldown_s": 0.6,
     "tap_s": 0.03,
     "max_sigma": 40.0
@@ -103,7 +104,7 @@
     "protocol": "v2",
     "port": "auto",
     "baud": 921600,
-    "report_hz": 500,
+    "report_hz": 125,
     "gain": 5.0,
     "max_per_report": 127,
     "heartbeat_ms": 100,
