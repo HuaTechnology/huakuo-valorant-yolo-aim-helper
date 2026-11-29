@@ -92,9 +92,10 @@
   },
   "fire": {
     "mode": "single",
-    "radius": 9.0,
+    "radius": 7.0,
     "inset": 0.06,
-    "dwell_s": 0.05,
+    "lead_s": 0.008,
+    "dwell_s": 0.06,
     "cooldown_s": 0.6,
     "tap_s": 0.03,
     "max_sigma": 40.0

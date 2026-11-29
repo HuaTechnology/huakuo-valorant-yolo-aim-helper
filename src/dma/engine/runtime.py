@@ -339,7 +339,9 @@ class Engine:
         # ---------------- fire --------------------------------------
         decision: Optional[FireDecision] = None
         if can_aim and self.fire_enabled and target is not None and out is not None:
-            lead = lead_s
+            # 开火判定用自己的提前量：控制器的前馈只负责“往哪推”，
+            # 不能顺带把“是否已经到位”也放宽，否则会没贴上就开枪。
+            lead = float(getattr(self.fire.cfg, "lead_s", lead_s))
             cam_impact = (self.cam[0], self.cam[1])
             target_pt = (
                 target.aim_world[0] + target.track.vx * lead - cam_impact[0],
