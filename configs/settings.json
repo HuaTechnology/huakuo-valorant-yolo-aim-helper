@@ -73,11 +73,11 @@
     "settle_px": 7.0
   },
   "policy": {
-    "fov_radius": 620.0,
+    "fov_radius": 400.0,
     "lock_radius": 59.45945945945946,
-    "switch_margin": 70.0,
+    "switch_margin": 220.0,
     "coast_s": 0.15,
-    "head_bonus": 28.0,
+    "head_bonus": 34.0,
     "top_mask": 0.08,
     "bottom_mask": 0.12,
     "head_ratio": 0.15,
