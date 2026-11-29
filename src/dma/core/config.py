@@ -118,7 +118,8 @@ class PolicyCfg:
     top_mask: float = 0.08
     bottom_mask: float = 0.12
     head_ratio: float = 0.11
-    aim_smooth: float = 1.0           # 瞄准点平滑系数（1.0=不平滑）
+    aim_smooth: float = 0.35          # 近距瞄准点平滑（1.0=不平滑）
+    aim_smooth_far_px: float = 120.0  # 超过该距离不做平滑（甩枪全速）
     aim_hysteresis_px: float = 1.2    # 小于该位移不更新瞄准点（去抖）
     prefer_head: bool = True
     min_hits: int = 1

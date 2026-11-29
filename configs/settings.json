@@ -50,7 +50,7 @@
   "aim": {
     "controller": "predictive",
     "kp_near": 0.22,
-    "kp_far": 0.55,
+    "kp_far": 0.62,
     "near_px": 40.0,
     "far_px": 260.0,
     "ki": 0.02,
@@ -63,7 +63,7 @@
     "latency_split": 0.5,
     "latency_window": 45,
     "latency_min_conf": 0.2,
-    "max_step": 165.0,
+    "max_step": 175.0,
     "max_accel": 10.0,
     "deadzone": 2.0,
     "deadzone_exit": 5.0,
@@ -71,7 +71,7 @@
     "settle_px": 7.0
   },
   "policy": {
-    "fov_radius": 570.0,
+    "fov_radius": 620.0,
     "lock_radius": 59.45945945945946,
     "switch_margin": 70.0,
     "coast_s": 0.15,
@@ -80,6 +80,7 @@
     "bottom_mask": 0.12,
     "head_ratio": 0.15,
     "aim_smooth": 0.35,
+    "aim_smooth_far_px": 120.0,
     "aim_hysteresis_px": 1.2,
     "prefer_head": true,
     "min_hits": 1

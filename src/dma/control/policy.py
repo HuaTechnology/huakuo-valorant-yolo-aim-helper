@@ -83,7 +83,11 @@ class TargetPolicy:
         is_head = bool(track.is_head and self.head_mode != "ratio")
         point = (box.cx, box.cy) if is_head else (box.cx, box.y1 + box.h * self.cfg.head_ratio)
 
-        alpha = clamp(float(self.cfg.aim_smooth), 0.05, 1.0)
+        # 距离自适应：远处（甩枪）不平滑，保证锁定速度；近处（贴住）才平滑去抖
+        far = max(1.0, float(getattr(self.cfg, "aim_smooth_far_px", 120.0)))
+        dist_to_centre = math.hypot(point[0] - self.frame_w * 0.5, point[1] - self.frame_h * 0.5)
+        w = clamp(1.0 - dist_to_centre / far, 0.0, 1.0)
+        alpha = 1.0 - (1.0 - clamp(float(self.cfg.aim_smooth), 0.05, 1.0)) * w
         hys = max(0.0, float(self.cfg.aim_hysteresis_px))
         if self._aim_sm is None or self._aim_tid != track.tid or alpha >= 0.999:
             self._aim_sm = point
