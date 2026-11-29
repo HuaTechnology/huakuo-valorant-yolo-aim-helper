@@ -67,7 +67,7 @@
     "max_accel": 10.0,
     "deadzone": 2.0,
     "deadzone_exit": 5.0,
-    "output_ema": 0.88,
+    "output_ema": 0.8,
     "settle_px": 7.0
   },
   "policy": {
@@ -81,7 +81,7 @@
     "head_ratio": 0.15,
     "aim_smooth": 0.35,
     "aim_smooth_far_px": 120.0,
-    "aim_hysteresis_px": 1.2,
+    "aim_hysteresis_px": 2.0,
     "prefer_head": true,
     "min_hits": 1
   },
