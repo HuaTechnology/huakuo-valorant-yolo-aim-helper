@@ -24,6 +24,7 @@ import math
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
+from ..core.clock import clamp
 from ..core.config import PolicyCfg
 from ..core.types import Box, Track
 
@@ -54,6 +55,8 @@ class TargetPolicy:
         self.frame_w = int(frame_w)
         self.frame_h = int(frame_h)
         self._current_tid: Optional[int] = None
+        self._aim_sm: Optional[Tuple[float, float]] = None
+        self._aim_tid: Optional[int] = None
         self._last: Optional[TargetState] = None
         self._last_seen = 0.0
         self.switches = 0
@@ -61,15 +64,40 @@ class TargetPolicy:
     # ------------------------------------------------------------------
     def reset(self) -> None:
         self._current_tid = None
+        self._aim_sm = None
+        self._aim_tid = None
         self._last = None
         self._last_seen = 0.0
 
     # ------------------------------------------------------------------
     def _aim_point(self, track: Track) -> Tuple[Tuple[float, float], bool]:
+        """Aim point with temporal smoothing.
+
+        Borrowed from the mature aim tools: the raw point (box centre or
+        ``box_top + ratio * h``) inherits the detector's frame-to-frame jitter,
+        which is what the operator sees as the crosshair flinching.  An EMA plus
+        a sub-pixel hysteresis makes the lock glide instead of twitch, while the
+        controller still receives a fast signal on a real target move.
+        """
         box = track.box
-        if track.is_head and self.head_mode != "ratio":
-            return (box.cx, box.cy), True
-        return (box.cx, box.y1 + box.h * self.cfg.head_ratio), False
+        is_head = bool(track.is_head and self.head_mode != "ratio")
+        point = (box.cx, box.cy) if is_head else (box.cx, box.y1 + box.h * self.cfg.head_ratio)
+
+        alpha = clamp(float(self.cfg.aim_smooth), 0.05, 1.0)
+        hys = max(0.0, float(self.cfg.aim_hysteresis_px))
+        if self._aim_sm is None or self._aim_tid != track.tid or alpha >= 0.999:
+            self._aim_sm = point
+            self._aim_tid = track.tid
+            return point, is_head
+
+        nx = self._aim_sm[0] + (point[0] - self._aim_sm[0]) * alpha
+        ny = self._aim_sm[1] + (point[1] - self._aim_sm[1]) * alpha
+        if abs(nx - self._aim_sm[0]) < hys:
+            nx = self._aim_sm[0]
+        if abs(ny - self._aim_sm[1]) < hys:
+            ny = self._aim_sm[1]
+        self._aim_sm = (nx, ny)
+        return self._aim_sm, is_head
 
     def _fuse(self, tracks: Sequence[Track]) -> List[Tuple[Track, Tuple[float, float], bool]]:
         """Collapse body/head tracks that describe the same enemy."""

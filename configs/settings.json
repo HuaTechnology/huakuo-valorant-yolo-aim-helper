@@ -79,6 +79,8 @@
     "top_mask": 0.08,
     "bottom_mask": 0.12,
     "head_ratio": 0.15,
+    "aim_smooth": 0.35,
+    "aim_hysteresis_px": 1.2,
     "prefer_head": true,
     "min_hits": 1
   },

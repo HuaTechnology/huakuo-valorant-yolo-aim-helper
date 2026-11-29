@@ -118,6 +118,8 @@ class PolicyCfg:
     top_mask: float = 0.08
     bottom_mask: float = 0.12
     head_ratio: float = 0.11
+    aim_smooth: float = 1.0           # 瞄准点平滑系数（1.0=不平滑）
+    aim_hysteresis_px: float = 1.2    # 小于该位移不更新瞄准点（去抖）
     prefer_head: bool = True
     min_hits: int = 1
 
@@ -259,6 +261,8 @@ _f("选靶", "policy.coast_s", "目标隐身容忍", 0.0, 0.6, 0.01, "s")
 _f("选靶", "policy.head_bonus", "头部优先奖励", 0.0, 120.0, 2.0, "px")
 _f("选靶", "policy.top_mask", "顶部忽略比例", 0.0, 0.40, 0.01)
 _f("选靶", "policy.bottom_mask", "底部忽略比例", 0.0, 0.45, 0.01)
+_f("选靶", "policy.aim_smooth", "瞄准点平滑", 0.05, 1.0, 0.05, "", "越小越稳、越大越跟手")
+_f("选靶", "policy.aim_hysteresis_px", "瞄准点死区", 0.0, 10.0, 0.1, "px", "小于该位移不更新")
 _f("选靶", "policy.head_ratio", "头部比例(无头类时)", 0.0, 0.40, 0.005, "", "用带 head 类的模型可免标定")
 _f("选靶", "policy.min_hits", "选靶最少命中帧", 1, 6, 1, "帧")
 
