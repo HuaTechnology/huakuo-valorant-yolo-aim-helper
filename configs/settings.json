@@ -45,7 +45,7 @@
     "max_age": 12,
     "accel_noise": 3000.0,
     "meas_noise": 11.0,
-    "size_noise": 25.0
+    "size_noise": 40.0
   },
   "aim": {
     "controller": "predictive",
