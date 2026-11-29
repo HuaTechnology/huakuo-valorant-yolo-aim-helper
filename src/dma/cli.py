@@ -429,7 +429,8 @@ def _run_engine(args: argparse.Namespace, record: bool = False) -> int:
             print(f"   头点比例 policy.head_ratio={settings.policy.head_ratio}（模型无 head 类时按此比例取点）")
         # 与基线比对：GUI 反复调参后最容易「莫名其妙不对劲」，这里当场报出来
         try:
-            from .core.config import diff as _cfgdiff, load as _cfgload
+            from .core.config import diff as _cfgdiff
+            from .core.config import load as _cfgload
             _base_path = Path("configs/baseline.json")
             if _base_path.exists():
                 _changes = _cfgdiff(settings, _cfgload(str(_base_path)))
@@ -792,7 +793,6 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "gain":
-        from .capture.sources import SyntheticSource
         from .engine.runtime import Engine
         from .transport.link import build_link
         from .tuning.calibration import measure_counts_per_px
