@@ -208,7 +208,7 @@ def cmd_sim(args: argparse.Namespace) -> int:
         noise_px=args.noise,
     )
     names = [args.scenario] if args.scenario else list(SCENARIOS)
-    kinds = ["legacy", "speed", "predictive"] if args.compare else [args.controller]
+    kinds = ["legacy", "screen", "speed", "predictive"] if args.compare else [args.controller]
     rows = []
     for name in names:
         for kind in kinds:

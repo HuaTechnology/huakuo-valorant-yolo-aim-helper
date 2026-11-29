@@ -304,7 +304,7 @@ ENUMS: Dict[str, Tuple[str, ...]] = {
     "vision.letterbox": ("auto", "on", "off"),
     "vision.roi": ("off", "center", "target"),
     "vision.head_mode": ("auto", "class", "ratio"),
-    "aim.controller": ("predictive", "speed", "legacy"),
+    "aim.controller": ("predictive", "speed", "screen", "legacy"),
     "fire.mode": ("off", "single", "auto"),
     "output.protocol": ("v1", "v2"),
     "runtime.log_level": ("DEBUG", "INFO", "WARNING", "ERROR"),

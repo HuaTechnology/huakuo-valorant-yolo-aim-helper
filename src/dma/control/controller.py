@@ -50,6 +50,7 @@ class ControlInput:
     apply_s: float = 0.0165              # command -> visible effect (rate norm)
     sigma: float = 0.0
     coasting: bool = False
+    screen_xy: Optional[Tuple[float, float]] = None   # 瞄准点在当前帧内的位置
 
 
 class PredictiveAim:
@@ -272,9 +273,73 @@ class SpeedAim:
         return ControlOutput(ux, uy, ex, ey, mode, 0.0, 0.0, 0.0, False)
 
 
+
+class ScreenAim:
+    """Frame-relative proportional controller — the community structure.
+
+    ``u = speed * (aim_point_in_frame - centre)``
+
+    The error is read from the frame that produced the detection
+    (``world_xy - cam_meas``), so it never depends on the accumulated commanded
+    displacement (``cam_now``).  That accumulator is the one thing that can drift
+    silently: the instant counts-per-pixel is a little off, every command leaves
+    a residue in ``cam``, the controller starts aiming at a phantom, and no
+    amount of smoothing or gain tuning removes the resulting sway.  Community
+    tools never accumulate; they measure the offset again on every frame.
+    """
+
+    kind = "screen"
+
+    def __init__(self, cfg: AimCfg, metrics: Metrics | None = None):
+        self.cfg = cfg
+        self.metrics = metrics
+
+    def reset(self) -> None:
+        return None
+
+    def step(self, inp: ControlInput) -> ControlOutput:
+        cfg = self.cfg
+        # 误差直接在画面里量：瞄准点在帧内的位置 − 画面中心
+        if inp.screen_xy is not None:
+            px, py = inp.screen_xy
+        else:
+            px = inp.world_xy[0] - inp.cam_meas[0]
+            py = inp.world_xy[1] - inp.cam_meas[1]
+        ex = px - inp.center[0]
+        ey = py - inp.center[1]
+        dist = math.hypot(ex, ey)
+
+        speed = clamp(float(getattr(cfg, "speed_gain", 0.35)), 0.02, 1.0)
+        if inp.coasting:
+            speed *= 0.5
+
+        lead = float(getattr(cfg, "speed_lead", 0.0))
+        ux = speed * (ex + inp.vel_xy[0] * lead)
+        uy = speed * (ey + inp.vel_xy[1] * lead)
+
+        dz = max(0.0, float(cfg.deadzone))
+        if dist <= dz:
+            ux = uy = 0.0
+            mode = AimMode.SETTLE
+        else:
+            mode = AimMode.FLICK if dist >= cfg.far_px else AimMode.TRACK
+
+        cap = max(1e-3, float(cfg.max_step))
+        mag = math.hypot(ux, uy)
+        if mag > cap:
+            ux *= cap / mag
+            uy *= cap / mag
+            if self.metrics is not None:
+                self.metrics.inc("aim.saturated")
+
+        return ControlOutput(ux, uy, ex, ey, mode, 0.0, 0.0, 0.0, False)
+
+
 def build_controller(cfg: AimCfg, metrics: Metrics | None = None):
     if cfg.controller == "legacy":
         return LegacyAim(cfg)
     if cfg.controller == "speed":
         return SpeedAim(cfg, metrics)
+    if cfg.controller == "screen":
+        return ScreenAim(cfg, metrics)
     return PredictiveAim(cfg, metrics)
