@@ -103,8 +103,9 @@ class TargetPolicy:
             self._aim_tid = track.tid
             return point, is_head
 
+        alpha_y = clamp(alpha * float(getattr(self.cfg, "aim_smooth_y_scale", 1.0)), 0.02, 1.0)
         nx = self._aim_sm[0] + (point[0] - self._aim_sm[0]) * alpha
-        ny = self._aim_sm[1] + (point[1] - self._aim_sm[1]) * alpha
+        ny = self._aim_sm[1] + (point[1] - self._aim_sm[1]) * alpha_y
         if abs(nx - self._aim_sm[0]) < hys:
             nx = self._aim_sm[0]
         if abs(ny - self._aim_sm[1]) < hys:

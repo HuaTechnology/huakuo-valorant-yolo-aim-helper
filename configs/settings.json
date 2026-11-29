@@ -45,7 +45,7 @@
     "max_age": 12,
     "accel_noise": 3000.0,
     "meas_noise": 11.0,
-    "size_noise": 25.0
+    "size_noise": 35.0
   },
   "aim": {
     "controller": "predictive",
@@ -83,7 +83,8 @@
     "head_bias_max_px": 45.0,
     "aim_smooth": 0.35,
     "aim_smooth_far_px": 120.0,
-    "aim_hysteresis_px": 1.2,
+    "aim_smooth_y_scale": 0.5,
+    "aim_hysteresis_px": 2.0,
     "prefer_head": true,
     "min_hits": 2
   },

@@ -122,6 +122,7 @@ class PolicyCfg:
     head_bias_max_px: float = 45.0    # 最大像素（防止框高偏大时落到肚子）
     aim_smooth: float = 0.35          # 近距瞄准点平滑（1.0=不平滑）
     aim_smooth_far_px: float = 120.0  # 超过该距离不做平滑（甩枪全速）
+    aim_smooth_y_scale: float = 1.0   # 竖直方向额外平滑系数（<1 更稳）
     aim_hysteresis_px: float = 1.2    # 小于该位移不更新瞄准点（去抖）
     prefer_head: bool = True
     min_hits: int = 1
@@ -267,6 +268,7 @@ _f("选靶", "policy.bottom_mask", "底部忽略比例", 0.0, 0.45, 0.01)
 _f("选靶", "policy.head_bias_min_px", "头点最小偏移", 0.0, 40.0, 1.0, "px", "防止头点跑到框外")
 _f("选靶", "policy.head_bias_max_px", "头点最大偏移", 5.0, 120.0, 1.0, "px", "防止框高偏大时落到肚子")
 _f("选靶", "policy.aim_smooth", "瞄准点平滑", 0.05, 1.0, 0.05, "", "越小越稳、越大越跟手")
+_f("选靶", "policy.aim_smooth_y_scale", "竖直平滑倍数", 0.1, 1.0, 0.05, "×", "0.5 = 竖直比水平稳一倍")
 _f("选靶", "policy.aim_hysteresis_px", "瞄准点死区", 0.0, 10.0, 0.1, "px", "小于该位移不更新")
 _f("选靶", "policy.head_ratio", "头部比例(无头类时)", 0.0, 0.40, 0.005, "", "用带 head 类的模型可免标定")
 _f("选靶", "policy.min_hits", "选靶最少命中帧", 1, 6, 1, "帧")
