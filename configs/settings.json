@@ -62,7 +62,7 @@
     "latency_prior_s": 0.033,
     "latency_split": 0.5,
     "latency_window": 45,
-    "latency_min_conf": 0.5,
+    "latency_min_conf": 0.2,
     "max_step": 165.0,
     "max_accel": 10.0,
     "deadzone": 2.0,
