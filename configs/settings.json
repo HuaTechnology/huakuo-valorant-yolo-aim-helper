@@ -94,7 +94,7 @@
     "mode": "single",
     "radius": 9.0,
     "inset": 0.06,
-    "dwell_s": 0.08,
+    "dwell_s": 0.05,
     "cooldown_s": 0.6,
     "tap_s": 0.03,
     "max_sigma": 40.0
@@ -103,7 +103,7 @@
     "protocol": "v2",
     "port": "auto",
     "baud": 921600,
-    "report_hz": 500,
+    "report_hz": 125,
     "gain": 5.0,
     "max_per_report": 127,
     "heartbeat_ms": 100,
