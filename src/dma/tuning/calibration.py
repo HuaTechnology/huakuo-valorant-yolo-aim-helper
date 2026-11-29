@@ -142,64 +142,76 @@ def wait_for_latency(engine, seconds: float = 6.0, interval: float = 0.5) -> Dic
     return latency_from_estimator(engine.latency)
 
 
-def measure_counts_per_px(engine, seconds: float = 6.0, probe_counts: int = 160) -> Dict[str, object]:
-    """Measure how many mouse counts move the view by one screen pixel.
+def measure_counts_per_px(engine, seconds: float = 8.0, probe_counts: int = 160) -> Dict[str, object]:
+    """Measure counts-per-pixel at three probe amplitudes.
 
-    This is the one calibration that cannot be guessed: it depends on the game's
-    sensitivity, the mouse DPI and the capture resolution.  Everything else in
-    the loop is dimensionless, so a wrong value shows up as "slow / never
-    sticks" (too small) or "overshoots" (too large).
-
-    Procedure: find a slow target, remember its screen position, send a known
-    number of counts with the controller disabled, then measure how far it moved.
+    One amplitude cannot tell a constant sensitivity from an accelerating one:
+    with Windows pointer acceleration (or "enhance pointer precision") the same
+    count produces a different pixel shift depending on how fast it is applied,
+    which a single gain value can never compensate — the loop then hunts no
+    matter how the controller is tuned.  Probing small/medium/large exposes it.
     """
     import time
 
-    t_start = time.monotonic()
-    anchor = None          # (ts, screen_xy, speed)
-    probe_sent = 0
-    moved = None
     engine.set_aim_enabled(False)
     engine.set_fire_enabled(False)
+    probes = [max(20, int(probe_counts * 0.35)), int(probe_counts), int(probe_counts * 2.0)]
+    results: List[Dict[str, float]] = []
 
-    while time.monotonic() - t_start < seconds:
-        engine.step()
-        snap = engine.snapshot()
-        target = snap.target
-        now = time.monotonic()
-        if probe_sent == 0:
-            if target is not None and target.track.speed < 40.0 and target.track.hits >= 2:
-                if anchor is None:
-                    anchor = (now, target.screen_xy)
-                elif now - anchor[0] > 0.25:
-                    engine.link.planner.add(float(probe_counts), 0.0)
-                    for step in engine.link.planner.take(now):
-                        engine.link.submit_motion(float(step[0]) / max(1e-6, engine.settings.output.gain), 0.0)
-                    probe_sent = probe_counts
-                    anchor = (now, target.screen_xy)
-        else:
-            if anchor is not None and now - anchor[0] > 0.45 and target is not None:
-                dx = target.screen_xy[0] - anchor[1][0]
-                if abs(dx) >= 3.0:
-                    moved = dx
-                    break
-                if now - anchor[0] > 1.2:
-                    break
-        time.sleep(0.5 / max(30, engine.settings.runtime.control_hz))
+    def probe_once(counts: int) -> Optional[float]:
+        t_start = time.monotonic()
+        anchor = None
+        sent = False
+        while time.monotonic() - t_start < max(2.0, seconds / 3.0):
+            engine.step()
+            snap = engine.snapshot()
+            target = snap.target
+            now = time.monotonic()
+            if not sent:
+                if target is not None and target.track.speed < 40.0 and target.track.hits >= 2:
+                    if anchor is None:
+                        anchor = (now, target.screen_xy)
+                    elif now - anchor[0] > 0.25:
+                        engine.link.planner.add(float(counts), 0.0)
+                        for step in engine.link.planner.take(now):
+                            engine.link.submit_motion(float(step[0]) / max(1e-6, engine.settings.output.gain), 0.0)
+                        sent = True
+                        anchor = (now, target.screen_xy)
+            else:
+                if anchor is not None and now - anchor[0] > 0.45 and target is not None:
+                    dx = target.screen_xy[0] - anchor[1][0]
+                    if abs(dx) >= 2.0:
+                        return abs(counts) / max(0.1, abs(dx))
+                if now - anchor[0] > 1.5:
+                    return None
+            time.sleep(0.5 / max(30, engine.settings.runtime.control_hz))
+        return None
 
-    if moved is None or probe_sent == 0:
+    for c in probes:
+        cpp = probe_once(c)
+        if cpp is not None:
+            results.append({"probe_counts": c, "counts_per_px": round(cpp, 3)})
+
+    if not results:
         return {
             "ok": False,
             "reason": "没能在画面上找到稳定目标，或位移没被观测到",
             "hint": "确认游戏在动（不是暂停/菜单），准星附近有人，然后重试",
-            "probe_counts": probe_sent,
         }
 
-    # moving the mouse right shifts the scene left, so the measured dx is negative
-    counts = abs(probe_sent) / max(0.1, abs(moved))
-    return {
+    values = [r["counts_per_px"] for r in results]
+    spread = (max(values) - min(values)) / max(1e-6, min(values))
+    out: Dict[str, object] = {
         "ok": True,
-        "probe_counts": probe_sent,
-        "scene_shift_px": round(moved, 1),
-        "counts_per_px": round(counts, 3),
+        "samples": results,
+        "counts_per_px": round(float(sorted(values)[len(values) // 2]), 3),
+        "spread": round(float(spread), 3),
     }
+    if len(values) >= 2 and spread > 0.15:
+        out["warning"] = (
+            f"不同幅度下的计数/像素相差 {spread*100:.0f}%：鼠标加速几乎肯定开着。"
+            "Windows 设置 → 鼠标 → 关闭「提高指针精确度」；游戏内开启原始输入。否则任何增益都会来回震荡"
+        )
+    else:
+        out["verdict"] = "线性良好：把 counts_per_px 填入 output.gain 即可"
+    return out
