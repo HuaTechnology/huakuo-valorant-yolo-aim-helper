@@ -48,7 +48,9 @@
     "size_noise": 35.0
   },
   "aim": {
-    "controller": "predictive",
+    "controller": "speed",
+    "speed_gain": 0.35,
+    "speed_lead": 0.02,
     "kp_near": 0.22,
     "kp_far": 0.62,
     "near_px": 40.0,

@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
-from ..control.controller import ControlInput, LegacyAim, PredictiveAim
+from ..control.controller import ControlInput, LegacyAim, PredictiveAim, SpeedAim
 from ..control.fire import FireController, ImpactPreview
 from ..control.policy import TargetPolicy
 from ..core.config import AimCfg, FireCfg, PolicyCfg, TrackerCfg
@@ -114,7 +114,12 @@ def simulate(
 
     tracker = Tracker(tracker_cfg)
     policy = TargetPolicy(_default_policy(), scenario.width, scenario.height)
-    controller = PredictiveAim(aim_cfg) if controller_kind != "legacy" else LegacyAim(aim_cfg)
+    if controller_kind == "legacy":
+        controller = LegacyAim(aim_cfg)
+    elif controller_kind == "speed":
+        controller = SpeedAim(aim_cfg)
+    else:
+        controller = PredictiveAim(aim_cfg)
     fire = FireController(fire_cfg)
 
     cam: List[float] = [0.0] * (ticks + apply_lag + 4)
@@ -320,7 +325,7 @@ def compare(
     *,
     sim: SimConfig | None = None,
     aim_cfg: AimCfg | None = None,
-    kinds: Sequence[str] = ("legacy", "predictive"),
+    kinds: Sequence[str] = ("legacy", "speed", "predictive"),
 ) -> List[Dict[str, float | str]]:
     from .world import build
 

@@ -85,7 +85,9 @@ class TrackerCfg:
 
 @dataclass(frozen=True, slots=True)
 class AimCfg:
-    controller: str = "predictive"   # predictive | legacy
+    controller: str = "predictive"   # predictive | speed | legacy
+    speed_gain: float = 0.35         # speed 模式：每帧消除误差的比例
+    speed_lead: float = 0.0          # speed 模式：速度前馈秒数   # predictive | legacy
     kp_near: float = 0.50
     kp_far: float = 0.85
     near_px: float = 26.0
@@ -237,6 +239,8 @@ _f("跟踪", "tracker.meas_noise", "测量噪声", 0.5, 20.0, 0.5, "px")
 _f("跟踪", "tracker.size_noise", "尺寸噪声(框高平滑)", 0.5, 60.0, 0.5, "px", "越大头点上下越稳")
 
 _f("瞄准", "aim.kp_near", "近距比例增益", 0.0, 1.5, 0.01, "", "贴脸微调，越低越稳")
+_f("瞄准", "aim.speed_gain", "每帧消除比例(speed)", 0.05, 1.0, 0.01, "", "speed 控制器：0.35 = 每帧走掉 35% 误差")
+_f("瞄准", "aim.speed_lead", "速度前馈(speed)", 0.0, 0.10, 0.005, "s")
 _f("瞄准", "aim.kp_far", "远距比例增益", 0.0, 1.5, 0.01, "", "甩枪，越高越快，过高会抖")
 _f("瞄准", "aim.near_px", "近距带宽起点", 2.0, 120.0, 1.0, "px")
 _f("瞄准", "aim.far_px", "远距带宽终点", 40.0, 600.0, 5.0, "px")
@@ -298,7 +302,7 @@ ENUMS: Dict[str, Tuple[str, ...]] = {
     "vision.letterbox": ("auto", "on", "off"),
     "vision.roi": ("off", "center", "target"),
     "vision.head_mode": ("auto", "class", "ratio"),
-    "aim.controller": ("predictive", "legacy"),
+    "aim.controller": ("predictive", "speed", "legacy"),
     "fire.mode": ("off", "single", "auto"),
     "output.protocol": ("v1", "v2"),
     "runtime.log_level": ("DEBUG", "INFO", "WARNING", "ERROR"),

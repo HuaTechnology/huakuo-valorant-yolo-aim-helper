@@ -208,7 +208,7 @@ def cmd_sim(args: argparse.Namespace) -> int:
         noise_px=args.noise,
     )
     names = [args.scenario] if args.scenario else list(SCENARIOS)
-    kinds = ["legacy", "predictive"] if args.compare else [args.controller]
+    kinds = ["legacy", "speed", "predictive"] if args.compare else [args.controller]
     rows = []
     for name in names:
         for kind in kinds:
@@ -295,7 +295,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if args.summary:
         _print_json(summarize(session))
         return 0
-    rows = [replay(session, k).as_row() for k in (["legacy", "predictive"] if args.compare else [args.controller])]
+    rows = [replay(session, k).as_row() for k in (["legacy", "speed", "predictive"] if args.compare else [args.controller])]
     if args.json:
         _print_json(rows)
     else:
