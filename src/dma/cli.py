@@ -773,14 +773,15 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         return 0 if rep["ok"] else 1
 
     if args.action == "latency":
-        from .capture.sources import SyntheticSource
         from .engine.runtime import Engine
-        from .transport.link import MockLink
+        from .transport.link import build_link
         from .tuning.calibration import wait_for_latency
 
+        # 必须用真实画面 + 真实链路才能测出端到端延迟；
+        # 合成场景只能验证算法，测不到采集/串口/显示器这几段。
         metrics = Metrics()
-        source = SyntheticSource(settings.capture.width, settings.capture.height, 60)
-        engine = Engine(settings, metrics=metrics, source=source, link=MockLink(settings.output, metrics))
+        link = build_link(settings.output, metrics, force_mock=args.dry_run)
+        engine = Engine(settings, metrics=metrics, link=link)
         engine.start()
         try:
             print("正在采集 8 秒数据做延迟辨识（需要画面里有目标）……")
