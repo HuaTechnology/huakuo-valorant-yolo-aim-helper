@@ -12,7 +12,7 @@
     "reconnect_s": 1.0
   },
   "vision": {
-    "model": "models/7-wa-v26s-320x.onnx",
+    "model": "models/7-wa-v26s-640x.onnx",
     "conf": 0.32,
     "iou": 0.45,
     "max_det": 32,
@@ -49,9 +49,9 @@
   },
   "aim": {
     "controller": "predictive",
-    "kp_near": 0.45,
-    "kp_far": 0.55,
-    "near_px": 26.0,
+    "kp_near": 0.22,
+    "kp_far": 0.62,
+    "near_px": 40.0,
     "far_px": 260.0,
     "ki": 0.02,
     "kd": 0.35,
@@ -62,16 +62,16 @@
     "latency_prior_s": 0.033,
     "latency_split": 0.5,
     "latency_window": 45,
-    "latency_min_conf": 0.5,
-    "max_step": 165.0,
-    "max_accel": 0.0,
+    "latency_min_conf": 0.2,
+    "max_step": 175.0,
+    "max_accel": 10.0,
     "deadzone": 2.0,
     "deadzone_exit": 5.0,
     "output_ema": 0.88,
     "settle_px": 7.0
   },
   "policy": {
-    "fov_radius": 570.0,
+    "fov_radius": 620.0,
     "lock_radius": 59.45945945945946,
     "switch_margin": 70.0,
     "coast_s": 0.15,
@@ -79,6 +79,9 @@
     "top_mask": 0.08,
     "bottom_mask": 0.12,
     "head_ratio": 0.15,
+    "aim_smooth": 0.35,
+    "aim_smooth_far_px": 120.0,
+    "aim_hysteresis_px": 1.2,
     "prefer_head": true,
     "min_hits": 1
   },
@@ -87,7 +90,7 @@
     "radius": 14.0,
     "inset": 0.06,
     "dwell_s": 0.03,
-    "cooldown_s": 0.21621621621621623,
+    "cooldown_s": 0.6,
     "tap_s": 0.03,
     "max_sigma": 80.0
   },
