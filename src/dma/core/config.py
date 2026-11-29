@@ -118,6 +118,8 @@ class PolicyCfg:
     top_mask: float = 0.08
     bottom_mask: float = 0.12
     head_ratio: float = 0.11
+    head_bias_min_px: float = 6.0     # 头点距框顶的最小像素（防止贴到框顶外）
+    head_bias_max_px: float = 45.0    # 最大像素（防止框高偏大时落到肚子）
     aim_smooth: float = 0.35          # 近距瞄准点平滑（1.0=不平滑）
     aim_smooth_far_px: float = 120.0  # 超过该距离不做平滑（甩枪全速）
     aim_hysteresis_px: float = 1.2    # 小于该位移不更新瞄准点（去抖）
@@ -262,6 +264,8 @@ _f("选靶", "policy.coast_s", "目标隐身容忍", 0.0, 0.6, 0.01, "s")
 _f("选靶", "policy.head_bonus", "头部优先奖励", 0.0, 120.0, 2.0, "px")
 _f("选靶", "policy.top_mask", "顶部忽略比例", 0.0, 0.40, 0.01)
 _f("选靶", "policy.bottom_mask", "底部忽略比例", 0.0, 0.45, 0.01)
+_f("选靶", "policy.head_bias_min_px", "头点最小偏移", 0.0, 40.0, 1.0, "px", "防止头点跑到框外")
+_f("选靶", "policy.head_bias_max_px", "头点最大偏移", 5.0, 120.0, 1.0, "px", "防止框高偏大时落到肚子")
 _f("选靶", "policy.aim_smooth", "瞄准点平滑", 0.05, 1.0, 0.05, "", "越小越稳、越大越跟手")
 _f("选靶", "policy.aim_hysteresis_px", "瞄准点死区", 0.0, 10.0, 0.1, "px", "小于该位移不更新")
 _f("选靶", "policy.head_ratio", "头部比例(无头类时)", 0.0, 0.40, 0.005, "", "用带 head 类的模型可免标定")

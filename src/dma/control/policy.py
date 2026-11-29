@@ -81,7 +81,16 @@ class TargetPolicy:
         """
         box = track.box
         is_head = bool(track.is_head and self.head_mode != "ratio")
-        point = (box.cx, box.cy) if is_head else (box.cx, box.y1 + box.h * self.cfg.head_ratio)
+        if is_head:
+            point = (box.cx, box.cy)
+        else:
+            # 框高在遮挡/半身时会突变，纯比例会让瞄准点在「头顶」和「肚子」之间跳。
+            # 用像素上下限夹住偏移量：远处的框最小 6px（仍在头上），被截断或偏大的框
+            # 最多 45px（不会掉到肚子）。
+            lo = float(getattr(self.cfg, "head_bias_min_px", 6.0))
+            hi = float(getattr(self.cfg, "head_bias_max_px", 45.0))
+            bias = clamp(box.h * float(self.cfg.head_ratio), min(lo, hi), max(lo, hi))
+            point = (box.cx, box.y1 + bias)
 
         # 距离自适应：远处（甩枪）不平滑，保证锁定速度；近处（贴住）才平滑去抖
         far = max(1.0, float(getattr(self.cfg, "aim_smooth_far_px", 120.0)))
