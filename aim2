@@ -15,7 +15,8 @@ export ORT_DISABLE_TELEMETRY=1
 PY="$HOME/dma/.venv/bin/python"
 [ -x "$PY" ] || { echo "!! 找不到 venv: $PY"; exit 1; }
 if [ $# -eq 0 ]; then
-  # 无参数 = 打开桌面控制台并直接开启瞄准（v1 时代 aim 的行为）
-  exec "$PY" -m dma.cli gui --aim
+  # 无参数 = 与 GitHub 仓库的官方入口完全一致：终端 HUD + 开瞄准
+  # （README/run_mac.sh 的默认就是 run --aim，不是 gui）
+  exec "$PY" -m dma.cli run --aim
 fi
 exec "$PY" -m dma.cli "$@"
