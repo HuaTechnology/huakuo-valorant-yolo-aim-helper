@@ -423,8 +423,6 @@ def _run_engine(args: argparse.Namespace, record: bool = False) -> int:
             f"模型 {engine.detector.model_name} | 头点 {settings.vision.head_mode} | "
             f"增益 {settings.output.gain} | 协议 {settings.output.protocol} | 控制 {settings.runtime.control_hz}Hz ==="
         )
-        if settings.output.dry_run:
-            print("!! 空转模式(dry_run=True)：鼠标命令不会发出，游戏里不会有任何反应！")
         if not engine.aim_enabled:
             print("!! 瞄准处于关闭状态：加 --aim 启动，或运行中按空格（终端需要「辅助功能」权限）")
         if settings.vision.head_mode == "ratio" and getattr(engine.detector, "names", None) is not None:
@@ -807,67 +805,6 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
-
-def _install_crash_log() -> None:
-    """把未捕获异常和硬崩溃写进 out/logs/crash.log。
-
-    之前「画面卡住」这类问题无法定位，就是因为进程死掉时终端信息一关就没了。
-    """
-    import faulthandler
-    from pathlib import Path
-
-    try:
-        crash_dir = Path("out/logs")
-        crash_dir.mkdir(parents=True, exist_ok=True)
-        fh = open(crash_dir / "crash.log", "a", buffering=1)
-        faulthandler.enable(file=fh)
-        _prev = sys.excepthook
-
-        def _hook(exc_type, exc, tb):
-            import time as _t
-            import traceback
-            fh.write(f"\n=== {_t.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
-            traceback.print_exception(exc_type, exc, tb, file=fh)
-            _prev(exc_type, exc, tb)
-
-        sys.excepthook = _hook
-    except Exception:
-        pass
-
-
-
-def _single_instance_guard() -> bool:
-    """只允许一个引擎实例跑：两个实例会抢串口和摄像头，表现就是「突然不吸附」。
-
-    返回 True 表示可以继续；False 表示已有实例在跑。
-    """
-    import os
-    from pathlib import Path
-
-    lock = Path("out/dma.lock")
-    try:
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        if lock.exists():
-            try:
-                pid = int(lock.read_text().strip())
-            except Exception:
-                pid = -1
-            if pid > 0:
-                try:
-                    os.kill(pid, 0)          # 只探活，不发信号
-                except OSError:
-                    pid = -1                 # 进程已死，接管
-                if pid > 0 and pid != os.getpid():
-                    print(f"!! 已有一个 aim 在运行（PID {pid}）。两个实例会抢串口/摄像头，先关掉那个。")
-                    return False
-        lock.write_text(str(os.getpid()))
-        import atexit
-        atexit.register(lambda: lock.exists() and lock.read_text().strip() == str(os.getpid()) and lock.unlink())
-        return True
-    except Exception:
-        return True
-
-
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="aim2", description="工业级视觉瞄准系统 (v2)")
     p.add_argument("--settings", default=None, help=f"配置文件路径 (默认 {DEFAULT_PATH})")
@@ -988,10 +925,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if getattr(args, "settings", None) is None:
         args.settings = None
     setup_logging(level="INFO", log_dir=None, console=True)
-    _install_crash_log()
-    if getattr(args, "func", None) is not None and args.func.__name__ in ("cmd_run", "cmd_gui"):
-        if not _single_instance_guard():
-            return 3
     try:
         return int(args.func(args) or 0)
     except ConfigError as exc:
