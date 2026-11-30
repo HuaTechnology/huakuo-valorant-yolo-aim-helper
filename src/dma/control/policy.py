@@ -24,7 +24,6 @@ import math
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
-from ..core.clock import clamp
 from ..core.config import PolicyCfg
 from ..core.types import Box, Track
 
@@ -55,8 +54,6 @@ class TargetPolicy:
         self.frame_w = int(frame_w)
         self.frame_h = int(frame_h)
         self._current_tid: Optional[int] = None
-        self._aim_sm: Optional[Tuple[float, float]] = None
-        self._aim_tid: Optional[int] = None
         self._last: Optional[TargetState] = None
         self._last_seen = 0.0
         self.switches = 0
@@ -64,54 +61,15 @@ class TargetPolicy:
     # ------------------------------------------------------------------
     def reset(self) -> None:
         self._current_tid = None
-        self._aim_sm = None
-        self._aim_tid = None
         self._last = None
         self._last_seen = 0.0
 
     # ------------------------------------------------------------------
     def _aim_point(self, track: Track) -> Tuple[Tuple[float, float], bool]:
-        """Aim point with temporal smoothing.
-
-        Borrowed from the mature aim tools: the raw point (box centre or
-        ``box_top + ratio * h``) inherits the detector's frame-to-frame jitter,
-        which is what the operator sees as the crosshair flinching.  An EMA plus
-        a sub-pixel hysteresis makes the lock glide instead of twitch, while the
-        controller still receives a fast signal on a real target move.
-        """
         box = track.box
-        is_head = bool(track.is_head and self.head_mode != "ratio")
-        if is_head:
-            point = (box.cx, box.cy)
-        else:
-            # 框高在遮挡/半身时会突变，纯比例会让瞄准点在「头顶」和「肚子」之间跳。
-            # 用像素上下限夹住偏移量：远处的框最小 6px（仍在头上），被截断或偏大的框
-            # 最多 45px（不会掉到肚子）。
-            lo = float(getattr(self.cfg, "head_bias_min_px", 6.0))
-            hi = float(getattr(self.cfg, "head_bias_max_px", 45.0))
-            bias = clamp(box.h * float(self.cfg.head_ratio), min(lo, hi), max(lo, hi))
-            point = (box.cx, box.y1 + bias)
-
-        # 距离自适应：远处（甩枪）不平滑，保证锁定速度；近处（贴住）才平滑去抖
-        far = max(1.0, float(getattr(self.cfg, "aim_smooth_far_px", 120.0)))
-        dist_to_centre = math.hypot(point[0] - self.frame_w * 0.5, point[1] - self.frame_h * 0.5)
-        w = clamp(1.0 - dist_to_centre / far, 0.0, 1.0)
-        alpha = 1.0 - (1.0 - clamp(float(self.cfg.aim_smooth), 0.05, 1.0)) * w
-        hys = max(0.0, float(self.cfg.aim_hysteresis_px))
-        if self._aim_sm is None or self._aim_tid != track.tid or alpha >= 0.999:
-            self._aim_sm = point
-            self._aim_tid = track.tid
-            return point, is_head
-
-        alpha_y = clamp(alpha * float(getattr(self.cfg, "aim_smooth_y_scale", 1.0)), 0.02, 1.0)
-        nx = self._aim_sm[0] + (point[0] - self._aim_sm[0]) * alpha
-        ny = self._aim_sm[1] + (point[1] - self._aim_sm[1]) * alpha_y
-        if abs(nx - self._aim_sm[0]) < hys:
-            nx = self._aim_sm[0]
-        if abs(ny - self._aim_sm[1]) < hys:
-            ny = self._aim_sm[1]
-        self._aim_sm = (nx, ny)
-        return self._aim_sm, is_head
+        if track.is_head and self.head_mode != "ratio":
+            return (box.cx, box.cy), True
+        return (box.cx, box.y1 + box.h * self.cfg.head_ratio), False
 
     def _fuse(self, tracks: Sequence[Track]) -> List[Tuple[Track, Tuple[float, float], bool]]:
         """Collapse body/head tracks that describe the same enemy."""

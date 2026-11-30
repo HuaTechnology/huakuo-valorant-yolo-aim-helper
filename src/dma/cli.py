@@ -208,7 +208,7 @@ def cmd_sim(args: argparse.Namespace) -> int:
         noise_px=args.noise,
     )
     names = [args.scenario] if args.scenario else list(SCENARIOS)
-    kinds = ["legacy", "screen", "speed", "predictive"] if args.compare else [args.controller]
+    kinds = ["legacy", "predictive"] if args.compare else [args.controller]
     rows = []
     for name in names:
         for kind in kinds:
@@ -295,7 +295,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if args.summary:
         _print_json(summarize(session))
         return 0
-    rows = [replay(session, k).as_row() for k in (["legacy", "speed", "predictive"] if args.compare else [args.controller])]
+    rows = [replay(session, k).as_row() for k in (["legacy", "predictive"] if args.compare else [args.controller])]
     if args.json:
         _print_json(rows)
     else:
@@ -427,20 +427,6 @@ def _run_engine(args: argparse.Namespace, record: bool = False) -> int:
             print("!! 瞄准处于关闭状态：加 --aim 启动，或运行中按空格（终端需要「辅助功能」权限）")
         if settings.vision.head_mode == "ratio" and getattr(engine.detector, "names", None) is not None:
             print(f"   头点比例 policy.head_ratio={settings.policy.head_ratio}（模型无 head 类时按此比例取点）")
-        # 与基线比对：GUI 反复调参后最容易「莫名其妙不对劲」，这里当场报出来
-        try:
-            from .core.config import diff as _cfgdiff
-            from .core.config import load as _cfgload
-            _base_path = Path("configs/baseline.json")
-            if _base_path.exists():
-                _changes = _cfgdiff(settings, _cfgload(str(_base_path)))
-                if _changes:
-                    print(f"!! 当前配置与基线有 {len(_changes)} 处不同：")
-                    for _c in _changes:
-                        print(f"     {_c}")
-                    print("   想恢复：aim2 config restore（一条命令还原，不用逐项调）")
-        except Exception:
-            pass
         _link_selfcheck(engine)
 
     t0 = time.monotonic()
@@ -731,22 +717,6 @@ def cmd_config(args: argparse.Namespace) -> int:
         path = save(settings, args.settings)
         print(f"已迁移/规范化并写入 {path} (schema {SCHEMA_VERSION})")
         return 0
-    if args.action == "restore":
-        # 恢复出厂/基线配置：默认从 configs/baseline.json 还原
-        baseline_path = args.other or "configs/baseline.json"
-        if not Path(baseline_path).exists():
-            print(f"找不到基线文件 {baseline_path}（先用 config set 定好一组，再 cp 到该路径）")
-            return 2
-        base = load(baseline_path)
-        changes = diff(settings, base)
-        save(base, args.settings)
-        if not changes:
-            print(f"当前配置与基线完全一致（{baseline_path}）")
-        else:
-            print(f"已恢复基线 {baseline_path}，改动 {len(changes)} 项：")
-            for c in changes:
-                print(f"  {c}")
-        return 0
     if args.action == "diff":
         other = load(args.other)
         changes = diff(settings, other)
@@ -774,15 +744,14 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         return 0 if rep["ok"] else 1
 
     if args.action == "latency":
+        from .capture.sources import SyntheticSource
         from .engine.runtime import Engine
-        from .transport.link import build_link
+        from .transport.link import MockLink
         from .tuning.calibration import wait_for_latency
 
-        # 必须用真实画面 + 真实链路才能测出端到端延迟；
-        # 合成场景只能验证算法，测不到采集/串口/显示器这几段。
         metrics = Metrics()
-        link = build_link(settings.output, metrics, force_mock=args.dry_run)
-        engine = Engine(settings, metrics=metrics, link=link)
+        source = SyntheticSource(settings.capture.width, settings.capture.height, 60)
+        engine = Engine(settings, metrics=metrics, source=source, link=MockLink(settings.output, metrics))
         engine.start()
         try:
             print("正在采集 8 秒数据做延迟辨识（需要画面里有目标）……")
@@ -793,6 +762,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "gain":
+        from .capture.sources import SyntheticSource
         from .engine.runtime import Engine
         from .transport.link import build_link
         from .tuning.calibration import measure_counts_per_px
@@ -919,7 +889,7 @@ def build_parser() -> argparse.ArgumentParser:
     lt.set_defaults(func=cmd_link_test)
 
     c = sub.add_parser("config", help="配置管理")
-    c.add_argument("action", choices=["show", "get", "set", "validate", "migrate", "diff", "restore"])
+    c.add_argument("action", choices=["show", "get", "set", "validate", "migrate", "diff"])
     c.add_argument("key", nargs="?")
     c.add_argument("value", nargs="?")
     c.add_argument("--other")

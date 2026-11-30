@@ -85,9 +85,7 @@ class TrackerCfg:
 
 @dataclass(frozen=True, slots=True)
 class AimCfg:
-    controller: str = "predictive"   # predictive | speed | legacy
-    speed_gain: float = 0.35         # speed 模式：每帧消除误差的比例
-    speed_lead: float = 0.0          # speed 模式：速度前馈秒数   # predictive | legacy
+    controller: str = "predictive"   # predictive | legacy
     kp_near: float = 0.50
     kp_far: float = 0.85
     near_px: float = 26.0
@@ -120,12 +118,6 @@ class PolicyCfg:
     top_mask: float = 0.08
     bottom_mask: float = 0.12
     head_ratio: float = 0.11
-    head_bias_min_px: float = 6.0     # 头点距框顶的最小像素（防止贴到框顶外）
-    head_bias_max_px: float = 45.0    # 最大像素（防止框高偏大时落到肚子）
-    aim_smooth: float = 0.35          # 近距瞄准点平滑（1.0=不平滑）
-    aim_smooth_far_px: float = 120.0  # 超过该距离不做平滑（甩枪全速）
-    aim_smooth_y_scale: float = 1.0   # 竖直方向额外平滑系数（<1 更稳）
-    aim_hysteresis_px: float = 1.2    # 小于该位移不更新瞄准点（去抖）
     prefer_head: bool = True
     min_hits: int = 1
 
@@ -135,7 +127,6 @@ class FireCfg:
     mode: str = "single"             # off | single | auto
     radius: float = 9.0
     inset: float = 0.06
-    lead_s: float = 0.008              # 开火判定自己的提前量（与控制器前馈解耦）
     dwell_s: float = 0.04
     cooldown_s: float = 0.12
     tap_s: float = 0.03
@@ -237,11 +228,9 @@ _f("跟踪", "tracker.max_age", "丢失容忍帧", 1, 40, 1, "帧")
 _f("跟踪", "tracker.accel_noise", "机动能力 σa", 100.0, 12000.0, 50.0, "px/s²",
    "目标可能的加速度上限，越大跟得越快也越抖")
 _f("跟踪", "tracker.meas_noise", "测量噪声", 0.5, 20.0, 0.5, "px")
-_f("跟踪", "tracker.size_noise", "尺寸噪声(框高平滑)", 0.5, 60.0, 0.5, "px", "越大头点上下越稳")
+_f("跟踪", "tracker.size_noise", "尺寸噪声", 0.5, 30.0, 0.5, "px")
 
 _f("瞄准", "aim.kp_near", "近距比例增益", 0.0, 1.5, 0.01, "", "贴脸微调，越低越稳")
-_f("瞄准", "aim.speed_gain", "每帧消除比例(speed)", 0.05, 1.0, 0.01, "", "speed 控制器：0.35 = 每帧走掉 35% 误差")
-_f("瞄准", "aim.speed_lead", "速度前馈(speed)", 0.0, 0.10, 0.005, "s")
 _f("瞄准", "aim.kp_far", "远距比例增益", 0.0, 1.5, 0.01, "", "甩枪，越高越快，过高会抖")
 _f("瞄准", "aim.near_px", "近距带宽起点", 2.0, 120.0, 1.0, "px")
 _f("瞄准", "aim.far_px", "远距带宽终点", 40.0, 600.0, 5.0, "px")
@@ -270,17 +259,11 @@ _f("选靶", "policy.coast_s", "目标隐身容忍", 0.0, 0.6, 0.01, "s")
 _f("选靶", "policy.head_bonus", "头部优先奖励", 0.0, 120.0, 2.0, "px")
 _f("选靶", "policy.top_mask", "顶部忽略比例", 0.0, 0.40, 0.01)
 _f("选靶", "policy.bottom_mask", "底部忽略比例", 0.0, 0.45, 0.01)
-_f("选靶", "policy.head_bias_min_px", "头点最小偏移", 0.0, 40.0, 1.0, "px", "防止头点跑到框外")
-_f("选靶", "policy.head_bias_max_px", "头点最大偏移", 5.0, 120.0, 1.0, "px", "防止框高偏大时落到肚子")
-_f("选靶", "policy.aim_smooth", "瞄准点平滑", 0.05, 1.0, 0.05, "", "越小越稳、越大越跟手")
-_f("选靶", "policy.aim_smooth_y_scale", "竖直平滑倍数", 0.1, 1.0, 0.05, "×", "0.5 = 竖直比水平稳一倍")
-_f("选靶", "policy.aim_hysteresis_px", "瞄准点死区", 0.0, 10.0, 0.1, "px", "小于该位移不更新")
 _f("选靶", "policy.head_ratio", "头部比例(无头类时)", 0.0, 0.40, 0.005, "", "用带 head 类的模型可免标定")
 _f("选靶", "policy.min_hits", "选靶最少命中帧", 1, 6, 1, "帧")
 
 _f("开火", "fire.radius", "开火半径(回退)", 0.0, 60.0, 0.5, "px")
 _f("开火", "fire.inset", "命中框内缩", 0.0, 0.40, 0.01, "×", "越大越保守；与开火半径是「或」关系")
-_f("开火", "fire.lead_s", "开火提前量", 0.0, 0.05, 0.002, "s", "0 = 只用当前真实位置判定")
 _f("开火", "fire.dwell_s", "稳定驻留时间", 0.0, 0.30, 0.005, "s")
 _f("开火", "fire.cooldown_s", "连发间隔", 0.02, 0.60, 0.005, "s")
 _f("开火", "fire.tap_s", "点按时长", 0.005, 0.15, 0.005, "s")
@@ -304,7 +287,7 @@ ENUMS: Dict[str, Tuple[str, ...]] = {
     "vision.letterbox": ("auto", "on", "off"),
     "vision.roi": ("off", "center", "target"),
     "vision.head_mode": ("auto", "class", "ratio"),
-    "aim.controller": ("predictive", "speed", "screen", "legacy"),
+    "aim.controller": ("predictive", "legacy"),
     "fire.mode": ("off", "single", "auto"),
     "output.protocol": ("v1", "v2"),
     "runtime.log_level": ("DEBUG", "INFO", "WARNING", "ERROR"),
