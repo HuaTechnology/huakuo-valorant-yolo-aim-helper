@@ -127,7 +127,6 @@ class FireCfg:
     mode: str = "single"             # off | single | auto
     radius: float = 9.0
     inset: float = 0.06
-    lead_s: float = 0.008              # 开火判定自己的提前量（与控制器解耦）
     refire_lock_s: float = 0.0          # 同一处目标该时间内不再开枪（0=关）
     refire_lock_px: float = 0.0         # 「同一个人」的半径
     dwell_s: float = 0.04
@@ -267,7 +266,6 @@ _f("选靶", "policy.min_hits", "选靶最少命中帧", 1, 6, 1, "帧")
 
 _f("开火", "fire.radius", "开火半径(回退)", 0.0, 60.0, 0.5, "px")
 _f("开火", "fire.inset", "命中框内缩", 0.0, 0.40, 0.01, "×", "越大越保守；与开火半径是「或」关系")
-_f("开火", "fire.lead_s", "开火提前量", 0.0, 0.05, 0.002, "s", "0=只用当前真实位置判定")
 _f("开火", "fire.refire_lock_s", "每人一枪·时间窗", 0.0, 3.0, 0.1, "s", "一次交火只开一枪")
 _f("开火", "fire.refire_lock_px", "每人一枪·半径", 0.0, 200.0, 5.0, "px")
 _f("开火", "fire.dwell_s", "稳定驻留时间", 0.0, 0.30, 0.005, "s")
