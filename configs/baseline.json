@@ -12,7 +12,7 @@
     "reconnect_s": 1.0
   },
   "vision": {
-    "model": "models/7-wa-v26s-320x.onnx",
+    "model": "models/7-wa-v26s-640x.onnx",
     "conf": 0.37,
     "iou": 0.45,
     "max_det": 32,
