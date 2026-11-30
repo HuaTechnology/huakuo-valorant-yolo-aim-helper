@@ -425,7 +425,6 @@ def _run_engine(args: argparse.Namespace, record: bool = False) -> int:
         )
         if settings.output.dry_run:
             print("!! 空转模式(dry_run=True)：鼠标命令不会发出，游戏里不会有任何反应！")
-        )
         if not engine.aim_enabled:
             print("!! 瞄准处于关闭状态：加 --aim 启动，或运行中按空格（终端需要「辅助功能」权限）")
         if settings.vision.head_mode == "ratio" and getattr(engine.detector, "names", None) is not None:
