@@ -20,8 +20,6 @@ v3 fires only when all of these hold:
 """
 from __future__ import annotations
 
-import math
-
 from dataclasses import dataclass
 from typing import Optional
 
@@ -53,7 +51,6 @@ class FireController:
         self._last_fire = -1e9
         self._dwell_start: Optional[float] = None
         self._fired_tid: Optional[int] = None
-        self._fired_spots: list = []   # (x, y, t) 最近开过枪的位置
         self._last_tid: Optional[int] = None
         self.shots = 0
         self.last_reason = "init"
@@ -115,20 +112,9 @@ class FireController:
         if cfg.mode == "single" and self._fired_tid == target.tid:
             return self._decide(False, "already-fired", preview.residual, dwell)
 
-        # 每个人只打一次：用检测框中心代表「这个人」，同一个人换了 track id
-        # 也认得出；两个人挨着站不会互相挡枪（判定半径按人的宽度给）。
-        lock_s = float(getattr(cfg, "refire_lock_s", 0.0))
-        lock_px = float(getattr(cfg, "refire_lock_px", 0.0))
-        if lock_s > 0.0:
-            self._fired_spots = [sp for sp in self._fired_spots if now - sp[2] < lock_s]
-            for fx, fy, _ft in self._fired_spots:
-                if math.hypot(preview.box.cx - fx, preview.box.cy - fy) <= lock_px:
-                    return self._decide(False, "same-engagement", preview.residual, dwell)
-
         self._press_until = now + cfg.tap_s
         self._last_fire = now
         self._fired_tid = target.tid if cfg.mode == "single" else None
-        self._fired_spots.append((preview.box.cx, preview.box.cy, now))
         self.shots += 1
         if self.metrics is not None:
             self.metrics.inc("fire.shots")

@@ -427,6 +427,7 @@ def _run_engine(args: argparse.Namespace, record: bool = False) -> int:
             print("!! 瞄准处于关闭状态：加 --aim 启动，或运行中按空格（终端需要「辅助功能」权限）")
         if settings.vision.head_mode == "ratio" and getattr(engine.detector, "names", None) is not None:
             print(f"   头点比例 policy.head_ratio={settings.policy.head_ratio}（模型无 head 类时按此比例取点）")
+        _gain_hint(settings)
         _link_selfcheck(engine)
 
     t0 = time.monotonic()
@@ -805,6 +806,35 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
+
+def _gain_hint(settings) -> None:
+    """启动时用上一局的录像被动测一次「鼠标换算」，和配置对比。
+
+    这一项是物理常数（鼠标 DPI × 游戏灵敏度 × 分辨率），换了鼠标/改了灵敏度
+    就会变；偏大 → 每次修正都过冲（晃），偏小 → 追不上（不吸附）。
+    """
+    try:
+        import glob
+
+        from .tuning.calibration import gain_from_session
+
+        files = sorted(glob.glob("out/telemetry/*.gz"), key=lambda p: __import__("os").path.getmtime(p))
+        for path in reversed(files[-3:]):
+            est = gain_from_session(path)
+            if est is None:
+                continue
+            delta = est["delta_pct"]
+            flag = "✅ 匹配" if abs(delta) <= 20 else f"⚠ 偏差 {delta:+.0f}%"
+            print(
+                f"   鼠标换算: 实测 {est['counts_per_px']} counts/px，配置 {est['configured']} → {flag}"
+            )
+            if abs(delta) > 20:
+                print(f"   建议: aim2 config set output.gain {est['counts_per_px']}")
+            return
+    except Exception:
+        return
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="aim2", description="工业级视觉瞄准系统 (v2)")
     p.add_argument("--settings", default=None, help=f"配置文件路径 (默认 {DEFAULT_PATH})")
