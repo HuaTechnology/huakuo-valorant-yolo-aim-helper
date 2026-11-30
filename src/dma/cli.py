@@ -835,6 +835,39 @@ def _install_crash_log() -> None:
         pass
 
 
+
+def _single_instance_guard() -> bool:
+    """只允许一个引擎实例跑：两个实例会抢串口和摄像头，表现就是「突然不吸附」。
+
+    返回 True 表示可以继续；False 表示已有实例在跑。
+    """
+    import os
+    from pathlib import Path
+
+    lock = Path("out/dma.lock")
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        if lock.exists():
+            try:
+                pid = int(lock.read_text().strip())
+            except Exception:
+                pid = -1
+            if pid > 0:
+                try:
+                    os.kill(pid, 0)          # 只探活，不发信号
+                except OSError:
+                    pid = -1                 # 进程已死，接管
+                if pid > 0 and pid != os.getpid():
+                    print(f"!! 已有一个 aim 在运行（PID {pid}）。两个实例会抢串口/摄像头，先关掉那个。")
+                    return False
+        lock.write_text(str(os.getpid()))
+        import atexit
+        atexit.register(lambda: lock.exists() and lock.read_text().strip() == str(os.getpid()) and lock.unlink())
+        return True
+    except Exception:
+        return True
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="aim2", description="工业级视觉瞄准系统 (v2)")
     p.add_argument("--settings", default=None, help=f"配置文件路径 (默认 {DEFAULT_PATH})")
@@ -956,6 +989,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.settings = None
     setup_logging(level="INFO", log_dir=None, console=True)
     _install_crash_log()
+    if getattr(args, "func", None) is not None and args.func.__name__ in ("cmd_run", "cmd_gui"):
+        if not _single_instance_guard():
+            return 3
     try:
         return int(args.func(args) or 0)
     except ConfigError as exc:
