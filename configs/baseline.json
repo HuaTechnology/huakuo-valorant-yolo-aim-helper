@@ -44,7 +44,7 @@
     "iou_thr": 0.6,
     "max_age": 12,
     "accel_noise": 3000.0,
-    "meas_noise": 20.0,
+    "meas_noise": 12.0,
     "size_noise": 6.0
   },
   "aim": {
@@ -65,9 +65,9 @@
     "latency_min_conf": 0.5,
     "max_step": 112.08,
     "max_accel": 0.0,
-    "deadzone": 1.0,
+    "deadzone": 0.6,
     "deadzone_exit": 5.0,
-    "output_ema": 0.9,
+    "output_ema": 0.95,
     "settle_px": 7.0
   },
   "policy": {
