@@ -71,7 +71,7 @@
     "settle_px": 7.0
   },
   "policy": {
-    "fov_radius": 570.0,
+    "fov_radius": 700.0,
     "lock_radius": 59.45945945945946,
     "switch_margin": 70.0,
     "coast_s": 0.1,
