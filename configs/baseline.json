@@ -86,8 +86,10 @@
     "mode": "single",
     "radius": 9.0,
     "inset": 0.06,
+    "refire_lock_s": 0.9,
+    "refire_lock_px": 140.0,
     "dwell_s": 0.04,
-    "cooldown_s": 0.21621621621621623,
+    "cooldown_s": 0.6,
     "tap_s": 0.03,
     "max_sigma": 80.0
   },

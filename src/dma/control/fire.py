@@ -51,6 +51,7 @@ class FireController:
         self._last_fire = -1e9
         self._dwell_start: Optional[float] = None
         self._fired_tid: Optional[int] = None
+        self._last_fire_xy: Optional[tuple[float, float]] = None
         self._last_tid: Optional[int] = None
         self.shots = 0
         self.last_reason = "init"
@@ -112,9 +113,22 @@ class FireController:
         if cfg.mode == "single" and self._fired_tid == target.tid:
             return self._decide(False, "already-fired", preview.residual, dwell)
 
+        # One shot per engagement: a lost track gets a new id and would otherwise
+        # fire again at the same enemy.  Treat "a target appearing where we just
+        # shot, within the lock window" as the same engagement.
+        lock_s = float(getattr(cfg, "refire_lock_s", 0.0))
+        lock_px = float(getattr(cfg, "refire_lock_px", 0.0))
+        if lock_s > 0.0 and self._last_fire_xy is not None:
+            since = now - self._last_fire
+            same_spot = math.hypot(preview.target_xy[0] - self._last_fire_xy[0],
+                                   preview.target_xy[1] - self._last_fire_xy[1]) <= lock_px
+            if since < lock_s and same_spot:
+                return self._decide(False, "same-engagement", preview.residual, dwell)
+
         self._press_until = now + cfg.tap_s
         self._last_fire = now
         self._fired_tid = target.tid if cfg.mode == "single" else None
+        self._last_fire_xy = (preview.target_xy[0], preview.target_xy[1])
         self.shots += 1
         if self.metrics is not None:
             self.metrics.inc("fire.shots")
