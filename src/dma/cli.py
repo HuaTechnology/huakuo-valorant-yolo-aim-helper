@@ -822,8 +822,8 @@ def _install_crash_log() -> None:
         _prev = sys.excepthook
 
         def _hook(exc_type, exc, tb):
-            import traceback
             import time as _t
+            import traceback
             fh.write(f"\n=== {_t.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
             traceback.print_exception(exc_type, exc, tb, file=fh)
             _prev(exc_type, exc, tb)
