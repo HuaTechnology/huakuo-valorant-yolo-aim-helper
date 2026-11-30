@@ -346,3 +346,41 @@ def test_fire_refire_lock_blocks_same_engagement():
         fired2 = fired2 or fc.update(state(3), preview, 1.0, t).fire
         t += 0.03
     assert fired2, "锁定窗口过后应当可以再次开火"
+
+
+def test_fire_one_shot_per_person_not_per_area():
+    """每个「人」只打一次：同一个人换 id 不能再打，旁边另一个人必须能打。"""
+    from dma.control.fire import FireController, ImpactPreview
+    from dma.control.policy import TargetState
+    from dma.core.config import FireCfg
+    from dma.core.types import Box, Track
+
+    cfg = FireCfg(mode="single", radius=9.0, dwell_s=0.02, inset=0.06, max_sigma=80.0,
+                  cooldown_s=0.1, refire_lock_s=1.5, refire_lock_px=60.0)
+    fc = FireController(cfg)
+
+    def preview_at(cx: float) -> ImpactPreview:
+        box = Box(cx - 20, 300, cx + 20, 400)
+        return ImpactPreview(impact_xy=(cx, 360), target_xy=(cx, 315), box=box, residual=3.0)
+
+    def state(tid: int, cx: float) -> TargetState:
+        box = Box(cx - 20, 300, cx + 20, 400)
+        trk = Track(tid=tid, cls_id=0, cls_name="st", box=box, vx=0.0, vy=0.0,
+                    sigma=1.0, hits=3, misses=0, age=5, score=0.0, last_ts=0.0)
+        return TargetState(track=trk, aim_world=(cx, 315), box_world=box,
+                           screen_xy=(cx, 315), screen_box=box, is_head=False,
+                           score=0.0, coasting=False)
+
+    def shoot(tid: int, cx: float, t0: float) -> bool:
+        t = t0
+        for _ in range(5):
+            if fc.update(state(tid, cx), preview_at(cx), 1.0, t).fire:
+                return True
+            t += 0.03
+        return False
+
+    assert shoot(1, 640.0, 1.0), "第一个人应当可以开枪"
+    # 同一个人：换 id、同一个位置 → 不许再打
+    assert not shoot(2, 642.0, 1.3), "同一个人（换 id）不应重复开火"
+    # 旁边的另一个人（相隔 150px，超出 60px 判定半径）→ 必须能打
+    assert shoot(3, 790.0, 1.6), "另一个人必须能开枪，不能被人连坐"
