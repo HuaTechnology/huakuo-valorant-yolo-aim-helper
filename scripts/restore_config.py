@@ -5,7 +5,14 @@
     python scripts/restore_config.py --list              # 列出可还原的会话（时间 + 关键值）
     python scripts/restore_config.py 20261121_234746     # 还原该局开始时的配置
 """
-import gzip, json, sys, glob, os, datetime, argparse
+import argparse
+import datetime
+import glob
+import gzip
+import json
+import os
+import sys
+
 
 def read_header(path):
     with gzip.open(path, "rt") as fh:
