@@ -12,8 +12,8 @@
     "reconnect_s": 1.0
   },
   "vision": {
-    "model": "models/7-wa-v26s-640x.onnx",
-    "conf": 0.32,
+    "model": "models/7-wa-v26s-320x.onnx",
+    "conf": 0.37,
     "iou": 0.45,
     "max_det": 32,
     "letterbox": "auto",
@@ -71,7 +71,7 @@
     "settle_px": 7.0
   },
   "policy": {
-    "fov_radius": 700.0,
+    "fov_radius": 570.0,
     "lock_radius": 59.45945945945946,
     "switch_margin": 70.0,
     "coast_s": 0.1,
@@ -84,12 +84,12 @@
   },
   "fire": {
     "mode": "single",
-    "radius": 14.0,
+    "radius": 9.0,
     "inset": 0.06,
     "refire_lock_s": 0.9,
     "refire_lock_px": 140.0,
-    "dwell_s": 0.03,
-    "cooldown_s": 0.6,
+    "dwell_s": 0.04,
+    "cooldown_s": 0.21621621621621623,
     "tap_s": 0.03,
     "max_sigma": 80.0
   },

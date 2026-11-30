@@ -136,15 +136,10 @@ class TargetPolicy:
                 continue
             sx, sy = wx - cam_x, wy - cam_y
             sbox = trk.box.translate(-cam_x, -cam_y)
-            # 遮罩是为了挡 HUD 和「自己的手/枪」，必须作用在**瞄准点**上，
-            # 而不是框的上下边缘：敌人贴近时整条框会一直延伸到画面底部，
-            # 用框边缘判断会把「就在眼前的人」当成 HUD 丢掉。
-            huge = sbox.h > 0.40 * self.frame_h      # 近距离大目标不受遮罩限制
-            if not huge:
-                if sy < self.frame_h * cfg.top_mask:
-                    continue
-                if sy > self.frame_h * (1.0 - cfg.bottom_mask):
-                    continue
+            if sbox.y1 < self.frame_h * cfg.top_mask:
+                continue
+            if sbox.y2 > self.frame_h * (1.0 - cfg.bottom_mask):
+                continue
             if not (-0.25 * self.frame_w <= sx <= 1.25 * self.frame_w):
                 continue
             dist = math.hypot(sx - cx, sy - cy)
