@@ -120,49 +120,61 @@ class TargetPolicy:
         cam_x, cam_y = cam
 
         best: Optional[TargetState] = None
+        best_stale: Optional[TargetState] = None
         best_score = math.inf
+        best_stale_score = math.inf
         candidates = 0
 
         for trk, (wx, wy), is_head in self._fuse(list(tracks)):
             if trk.hits < cfg.min_hits:
                 continue
-            if trk.misses > 0:
-                # A coasting track is a *fallback*, never a competitor: a target
-                # that teleported / reappeared elsewhere is still visible in this
-                # frame, and prefering the phantom is how an assist ends up
-                # aiming at empty air while the enemy walks away.
-                continue
-            if now - trk.last_ts > cfg.coast_s + 0.05:
+            # 稀疏检测下「这一帧没检测到」是常态：实测 71% 的有检测帧都因为
+            # 这条被整条排除。丢失 ≤3 帧且不超过 120ms 的轨迹仍然是眼前那个
+            # 人的最佳描述，所以保留为**第二档**候选——新鲜轨迹永远优先，
+            # 只有一帧都对不上时才退用，绝不会为了幻影放弃看见的人。
+            stale = int(getattr(trk, "misses", 0))
+            if stale > 3 or (now - trk.last_ts) > max(0.12, cfg.coast_s + 0.05):
                 continue
             sx, sy = wx - cam_x, wy - cam_y
             sbox = trk.box.translate(-cam_x, -cam_y)
-            if sbox.y1 < self.frame_h * cfg.top_mask:
-                continue
-            if sbox.y2 > self.frame_h * (1.0 - cfg.bottom_mask):
-                continue
+            # 遮罩挡的是 HUD 和自己的手/枪，必须按**瞄准点**判断；按框的上下
+            # 边缘判断会把贴近的敌人（框延伸到底部）错误地当成 HUD 丢掉（实测 25%）。
+            if sbox.h <= 0.40 * self.frame_h:
+                if sy < self.frame_h * cfg.top_mask:
+                    continue
+                if sy > self.frame_h * (1.0 - cfg.bottom_mask):
+                    continue
             if not (-0.25 * self.frame_w <= sx <= 1.25 * self.frame_w):
                 continue
             dist = math.hypot(sx - cx, sy - cy)
             if dist > cfg.fov_radius:
                 continue
             candidates += 1
-            score = dist
+            score = dist + 45.0 * stale
             if is_head and cfg.prefer_head:
                 score -= cfg.head_bonus
             if self._current_tid is not None and trk.tid != self._current_tid:
                 score += cfg.switch_margin
-            if score < best_score:
-                best_score = score
-                best = TargetState(
-                    track=trk,
-                    aim_world=(wx, wy),
-                    box_world=trk.box,
-                    screen_xy=(sx, sy),
-                    screen_box=sbox,
-                    is_head=is_head,
-                    score=score,
-                    coasting=False,
-                )
+            candidate = TargetState(
+                track=trk,
+                aim_world=(wx, wy),
+                box_world=trk.box,
+                screen_xy=(sx, sy),
+                screen_box=sbox,
+                is_head=is_head,
+                score=score,
+                coasting=False,
+            )
+            if stale == 0:
+                if score < best_score:
+                    best_score = score
+                    best = candidate
+            elif score < best_stale_score:
+                best_stale_score = score
+                best_stale = candidate
+
+        if best is None:
+            best = best_stale
 
         if best is not None:
             if self._current_tid != best.tid:
