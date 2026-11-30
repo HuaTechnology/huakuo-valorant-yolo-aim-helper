@@ -300,3 +300,49 @@ def test_sim_survives_a_wrong_apply_window():
     assert bad.on_target < 0.2        # 极限环：几乎打不到
     assert ok.on_target > 0.9         # 加了下限后恢复正常
     assert ok.rms_px < bad.rms_px * 0.2
+
+
+def test_fire_refire_lock_blocks_same_engagement():
+    """一次交火只开一枪：丢锁重建（新 tid）但位置相同，不应重复开枪。"""
+    from dma.control.fire import FireController, ImpactPreview
+    from dma.control.policy import TargetState
+    from dma.core.config import FireCfg
+    from dma.core.types import Box, Track
+
+    cfg = FireCfg(mode="single", radius=9.0, dwell_s=0.02, inset=0.06, max_sigma=80.0,
+                  cooldown_s=0.1, refire_lock_s=0.9, refire_lock_px=140.0)
+    fc = FireController(cfg)
+    box = Box(600, 300, 680, 400)
+    preview = ImpactPreview(impact_xy=(640, 360), target_xy=(640, 360), box=box, residual=3.0)
+
+    def state(tid: int) -> TargetState:
+        trk = Track(tid=tid, cls_id=0, cls_name="st", box=box, vx=0.0, vy=0.0,
+                    sigma=1.0, hits=3, misses=0, age=5, score=0.0, last_ts=0.0)
+        return TargetState(track=trk, aim_world=(640, 360), box_world=box,
+                           screen_xy=(640, 360), screen_box=box, is_head=False,
+                           score=0.0, coasting=False)
+
+    t = 1.0
+    fired = False
+    for _ in range(5):
+        fired = fired or fc.update(state(1), preview, 1.0, t).fire
+        t += 0.03
+    assert fired, "第一枪应当开火"
+
+    # 同一个位置、新 id、0.2 秒后：先补满 dwell，再被 same-engagement 挡住
+    t = 1.0 + 0.2
+    reasons = []
+    for _ in range(5):
+        d = fc.update(state(2), preview, 1.0, t)
+        assert not d.fire, "同一次交火不应重复开火"
+        reasons.append(d.reason)
+        t += 0.03
+    assert "same-engagement" in reasons
+
+    # 超过锁定窗口后：允许再次开火（新的一次交火）
+    t = 1.0 + 1.5
+    fired2 = False
+    for _ in range(5):
+        fired2 = fired2 or fc.update(state(3), preview, 1.0, t).fire
+        t += 0.03
+    assert fired2, "锁定窗口过后应当可以再次开火"

@@ -321,6 +321,24 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------
     def _tick(self) -> None:
+        # 界面刷新包一层：任何一次异常都不能让 QTimer 停摆——那会让预览
+        # 永久定格在某一帧（正是「画面卡在看见敌人的那一刻」的表现）。
+        try:
+            self._tick_inner()
+        except Exception:
+            import traceback
+            from pathlib import Path
+
+            try:
+                Path("out/logs").mkdir(parents=True, exist_ok=True)
+                with open("out/logs/crash.log", "a") as fh:
+                    fh.write("\n=== GUI tick 异常 ===\n")
+                    traceback.print_exc(file=fh)
+            except Exception:
+                pass
+            traceback.print_exc()
+
+    def _tick_inner(self) -> None:
         snap = self.engine.snapshot()
         self.preview.set_snapshot(snap)
         color = {
