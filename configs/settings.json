@@ -106,7 +106,7 @@
     "control_hz": 240,
     "preview_fps": 30,
     "watchdog_ms": 400.0,
-    "max_infer_age_s": 0.12,
+    "max_infer_age_s": 0.25,
     "log_level": "INFO",
     "log_dir": "out/logs",
     "record": true,
