@@ -44,7 +44,7 @@
     "iou_thr": 0.6,
     "max_age": 12,
     "accel_noise": 3000.0,
-    "meas_noise": 20.0,
+    "meas_noise": 12.0,
     "size_noise": 6.0
   },
   "aim": {
@@ -84,9 +84,9 @@
   },
   "fire": {
     "mode": "single",
-    "radius": 9.0,
+    "radius": 13.0,
     "inset": 0.06,
-    "dwell_s": 0.04,
+    "dwell_s": 0.02,
     "cooldown_s": 0.21621621621621623,
     "tap_s": 0.03,
     "max_sigma": 80.0
