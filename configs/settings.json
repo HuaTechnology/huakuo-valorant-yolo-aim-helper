@@ -41,8 +41,8 @@
   },
   "tracker": {
     "enabled": true,
-    "iou_thr": 0.6,
-    "max_age": 12,
+    "iou_thr": 0.3,
+    "max_age": 30,
     "accel_noise": 3000.0,
     "meas_noise": 20.0,
     "size_noise": 6.0
@@ -74,7 +74,7 @@
     "fov_radius": 570.0,
     "lock_radius": 59.45945945945946,
     "switch_margin": 70.0,
-    "coast_s": 0.1,
+    "coast_s": 0.45,
     "head_bonus": 28.0,
     "top_mask": 0.08,
     "bottom_mask": 0.12,
