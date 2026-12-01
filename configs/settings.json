@@ -49,9 +49,9 @@
   },
   "aim": {
     "controller": "predictive",
-    "kp_near": 0.5,
+    "kp_near": 0.75,
     "kp_far": 0.85,
-    "near_px": 26.0,
+    "near_px": 14.0,
     "far_px": 260.0,
     "ki": 0.05,
     "kd": 0.1,
@@ -65,8 +65,8 @@
     "latency_min_conf": 0.5,
     "max_step": 112.08,
     "max_accel": 0.0,
-    "deadzone": 1.0,
-    "deadzone_exit": 5.0,
+    "deadzone": 0.6,
+    "deadzone_exit": 2.5,
     "output_ema": 0.9,
     "settle_px": 7.0
   },
