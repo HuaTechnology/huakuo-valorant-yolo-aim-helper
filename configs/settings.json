@@ -13,7 +13,7 @@
   },
   "vision": {
     "model": "models/7-wa-v26s-320x.onnx",
-    "conf": 0.37,
+    "conf": 0.45,
     "iou": 0.45,
     "max_det": 32,
     "letterbox": "auto",
@@ -36,7 +36,8 @@
     "ignore_classes": [
       "teammate",
       "ai",
-      "crosshair"
+      "crosshair",
+      "fyb"
     ]
   },
   "tracker": {
