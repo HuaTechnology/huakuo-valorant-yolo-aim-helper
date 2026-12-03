@@ -73,9 +73,9 @@
   },
   "policy": {
     "fov_radius": 570.0,
-    "lock_radius": 59.45945945945946,
+    "lock_radius": 28.0,
     "switch_margin": 70.0,
-    "coast_s": 0.45,
+    "coast_s": 0.22,
     "head_bonus": 28.0,
     "top_mask": 0.08,
     "bottom_mask": 0.12,
