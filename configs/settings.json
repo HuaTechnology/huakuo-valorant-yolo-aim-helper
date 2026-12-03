@@ -45,7 +45,7 @@
     "iou_thr": 0.3,
     "max_age": 30,
     "accel_noise": 3000.0,
-    "meas_noise": 20.0,
+    "meas_noise": 9.0,
     "size_noise": 6.0
   },
   "aim": {
