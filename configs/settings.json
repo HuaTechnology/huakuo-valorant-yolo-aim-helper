@@ -13,7 +13,7 @@
   },
   "vision": {
     "model": "models/7-wa-v26s-320x.onnx",
-    "conf": 0.45,
+    "conf": 0.41,
     "iou": 0.45,
     "max_det": 32,
     "letterbox": "auto",
