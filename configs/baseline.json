@@ -115,7 +115,7 @@
   },
   "recoil": {
     "enabled": true,
-    "pull_px": 24.0,
+    "pull_px": 18.0,
     "window_s": 0.28,
     "max_per_tick_px": 0.6
   }
