@@ -97,7 +97,7 @@
     "port": "auto",
     "baud": 921600,
     "report_hz": 500,
-    "gain": 3.0,
+    "gain": 2.4,
     "max_per_report": 127,
     "heartbeat_ms": 100,
     "write_timeout_s": 0.02,
