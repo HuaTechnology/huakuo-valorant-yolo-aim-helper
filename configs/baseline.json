@@ -113,5 +113,11 @@
     "record": true,
     "record_dir": "out/telemetry",
     "metrics_interval_s": 1.0
+  },
+  "recoil": {
+    "enabled": true,
+    "pull_px": 12.0,
+    "window_s": 0.22,
+    "max_per_tick_px": 0.6
   }
 }

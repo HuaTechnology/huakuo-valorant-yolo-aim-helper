@@ -194,7 +194,7 @@ class Settings:
         return getattr(self, name)
 
 
-SECTIONS = ("capture", "vision", "tracker", "aim", "policy", "fire", "output", "runtime")
+SECTIONS = ("capture", "vision", "tracker", "aim", "policy", "fire", "output", "runtime", "recoil")
 
 
 # ---------------------------------------------------------------------------
