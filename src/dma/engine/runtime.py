@@ -24,6 +24,7 @@ from ..capture.grabber import FrameGrabber
 from ..capture.sources import FrameSource, open_source
 from ..control.controller import ControlInput, build_controller
 from ..control.fire import FireController, ImpactPreview
+from ..control.recoil import RecoilController
 from ..control.latency import LatencyEstimator
 from ..control.policy import TargetPolicy, TargetState
 from ..core.clock import DelayLine, FixedRate
@@ -70,6 +71,7 @@ class Engine:
         self.policy = TargetPolicy(settings.policy, head_mode=settings.vision.head_mode)
         self.controller = build_controller(settings.aim, self.metrics)
         self.fire = FireController(settings.fire, self.metrics)
+        self.recoil = RecoilController(settings.recoil)
         self.latency = LatencyEstimator(
             prior_s=settings.aim.latency_prior_s,
             window=settings.aim.latency_window,
@@ -326,7 +328,8 @@ class Engine:
                 coasting=target.coasting,
             )
             out = self.controller.step(inp)
-            self.link.submit_motion(out.dx, out.dy)
+            rx, ry = self.recoil.step(now, dt)
+            self.link.submit_motion(out.dx + rx, out.dy + ry)
             self.latency.add_motion(out.dx, out.dy)
             self.cam = (self.cam[0] + out.dx, self.cam[1] + out.dy)
             self.cam_line.push(now, self.cam[0], self.cam[1])
@@ -358,6 +361,8 @@ class Engine:
             decision = self.fire.update(target, preview, target.track.sigma, now)
         else:
             decision = self.fire.update(None, None, 0.0, now)
+        if decision is not None and decision.fire:
+            self.recoil.on_shot(now)
         self._fire_dec = decision
         self.link.submit_button(self.fire.pressed(now) and self.fire_enabled and can_aim)
         if self.recorder is not None:

@@ -134,6 +134,14 @@ class FireCfg:
 
 
 @dataclass(frozen=True, slots=True)
+class RecoilCfg:
+    enabled: bool = False
+    pull_px: float = 14.0            # 每枪总共往下补多少屏幕像素
+    window_s: float = 0.22           # 补枪窗口
+    max_per_tick_px: float = 0.6     # 单 tick 上限，防止一帧抖一下
+
+
+@dataclass(frozen=True, slots=True)
 class OutputCfg:
     protocol: str = "v2"             # v1 | v2
     port: str = "auto"
@@ -169,6 +177,7 @@ class Settings:
     aim: AimCfg = field(default_factory=AimCfg)
     policy: PolicyCfg = field(default_factory=PolicyCfg)
     fire: FireCfg = field(default_factory=FireCfg)
+    recoil: RecoilCfg = field(default_factory=RecoilCfg)
     output: OutputCfg = field(default_factory=OutputCfg)
     runtime: RuntimeCfg = field(default_factory=RuntimeCfg)
 
@@ -264,6 +273,10 @@ _f("选靶", "policy.min_hits", "选靶最少命中帧", 1, 6, 1, "帧")
 
 _f("开火", "fire.radius", "开火半径(回退)", 0.0, 60.0, 0.5, "px")
 _f("开火", "fire.inset", "命中框内缩", 0.0, 0.40, 0.01, "×", "越大越保守；与开火半径是「或」关系")
+_f("开火", "recoil.enabled", "自动压枪", 0, 0, 0, "", "开火后向下补偿后坐力")
+_f("开火", "recoil.pull_px", "压枪总量", 0.0, 60.0, 1.0, "px", "每枪总共往下补多少像素")
+_f("开火", "recoil.window_s", "压枪窗口", 0.05, 0.60, 0.01, "s")
+_f("开火", "recoil.max_per_tick_px", "压枪单tick上限", 0.1, 3.0, 0.1, "px")
 _f("开火", "fire.dwell_s", "稳定驻留时间", 0.0, 0.30, 0.005, "s")
 _f("开火", "fire.cooldown_s", "连发间隔", 0.02, 0.60, 0.005, "s")
 _f("开火", "fire.tap_s", "点按时长", 0.005, 0.15, 0.005, "s")
