@@ -115,8 +115,10 @@
   },
   "recoil": {
     "enabled": true,
-    "pull_px": 18.0,
-    "window_s": 0.28,
+    "pull_px": 8.0,
+    "window_s": 0.15,
+    "growth": 2.5,
+    "stable_shots": 3,
     "max_per_tick_px": 0.6
   }
 }

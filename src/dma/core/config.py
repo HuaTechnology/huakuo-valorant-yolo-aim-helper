@@ -138,6 +138,8 @@ class RecoilCfg:
     enabled: bool = False
     pull_px: float = 14.0            # 每枪总共往下补多少屏幕像素
     window_s: float = 0.22           # 补枪窗口
+    growth: float = 2.5              # 第 4 发起压枪量的倍数（悍狼：前 3 发稳、之后快速上扬）
+    stable_shots: int = 3            # 前 N 发按 base 量补偿
     max_per_tick_px: float = 0.6     # 单 tick 上限，防止一帧抖一下
 
 
@@ -275,6 +277,8 @@ _f("开火", "fire.radius", "开火半径(回退)", 0.0, 60.0, 0.5, "px")
 _f("开火", "fire.inset", "命中框内缩", 0.0, 0.40, 0.01, "×", "越大越保守；与开火半径是「或」关系")
 _f("开火", "recoil.enabled", "自动压枪", 0, 0, 0, "", "开火后向下补偿后坐力")
 _f("开火", "recoil.pull_px", "压枪总量", 0.0, 60.0, 1.0, "px", "每枪总共往下补多少像素")
+_f("开火", "recoil.growth", "第4发起倍数", 1.0, 5.0, 0.1, "×", "悍狼前3发稳、第4发后上扬")
+_f("开火", "recoil.stable_shots", "稳定发数", 0, 10, 1, "发")
 _f("开火", "recoil.window_s", "压枪窗口", 0.05, 0.60, 0.01, "s")
 _f("开火", "recoil.max_per_tick_px", "压枪单tick上限", 0.1, 3.0, 0.1, "px")
 _f("开火", "fire.dwell_s", "稳定驻留时间", 0.0, 0.30, 0.005, "s")

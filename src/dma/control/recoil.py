@@ -37,6 +37,9 @@ class RecoilController:
         self._shots = 0
 
     def on_shot(self, now: float) -> None:
+        # 连发间隔超过 0.6s 视为新的一次扫射，重新从第 1 发算
+        if now - self._last_shot > 0.6:
+            self._shots = 0
         self._last_shot = now
         self._shots += 1
 
@@ -51,7 +54,12 @@ class RecoilController:
         # Linear decay over the window: strongest right after the shot, zero at the end.
         remain = 1.0 - (elapsed / max(1e-6, cfg.window_s))
         # Distribute the configured total pull over the window.
-        rate = cfg.pull_px / max(1e-6, cfg.window_s)
+        # 悍狼的弹道：前 stable_shots 发稳定，之后垂直后坐力快速上扬
+        shots = self._shots
+        grow = 1.0
+        if shots > cfg.stable_shots:
+            grow = cfg.growth
+        rate = (cfg.pull_px * grow) / max(1e-6, cfg.window_s)
         dy = rate * dt * remain
         # Cap the per-tick contribution so a long frame cannot yank the view.
         dy = min(dy, cfg.max_per_tick_px)
