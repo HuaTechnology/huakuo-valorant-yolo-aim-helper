@@ -123,7 +123,7 @@ class FireController:
 
         self._press_until = now + cfg.tap_s
         self._last_fire = now
-        self._fired_tid = target.tid if cfg.mode == "single" else None
+        self._fired_tid = target.tid if cfg.mode in ("single", "cadence") else None
         self.shots += 1
         if self.metrics is not None:
             self.metrics.inc("fire.shots")
