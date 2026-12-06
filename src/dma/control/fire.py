@@ -131,6 +131,7 @@ class FireController:
         self._last_fire = now
         self._fired_tid = target.tid if cfg.mode in ("single", "cadence") else None
         self.shots += 1
+        self._shots_for_tid += 1
         if self.metrics is not None:
             self.metrics.inc("fire.shots")
         return self._decide(True, "fire", preview.residual, dwell)
