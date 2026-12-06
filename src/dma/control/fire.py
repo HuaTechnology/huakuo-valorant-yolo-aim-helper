@@ -51,6 +51,7 @@ class FireController:
         self._last_fire = -1e9
         self._dwell_start: Optional[float] = None
         self._fired_tid: Optional[int] = None
+        self._shots_for_tid: int = 0
         self._last_tid: Optional[int] = None
         self.shots = 0
         self.last_reason = "init"
@@ -77,6 +78,7 @@ class FireController:
         if target.tid != self._last_tid:
             self._dwell_start = None
             self._fired_tid = None
+            self._shots_for_tid = 0
         self._last_tid = target.tid
 
         if target.coasting:
@@ -117,6 +119,10 @@ class FireController:
 
         if cfg.mode == "single" and repeat:
             return self._decide(False, "already-fired", preview.residual, dwell)
+
+        limit = int(getattr(cfg, "max_shots_per_target", 0) or 0)
+        if limit > 0 and self._shots_for_tid >= limit:
+            return self._decide(False, "cap-reached", preview.residual, dwell)
 
         if dwell < need_dwell:
             return self._decide(False, "settling", preview.residual, dwell)

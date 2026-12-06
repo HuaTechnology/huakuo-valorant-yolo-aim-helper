@@ -131,6 +131,7 @@ class FireCfg:
     cooldown_s: float = 0.12
     followup_cooldown_s: float = 0.45   # 同一目标后续枪的最小间隔（cadence）
     followup_dwell_s: float = 0.10      # 后续枪要求的稳定时间（瞄准了再打）
+    max_shots_per_target: int = 0       # 每个目标最多自动开几枪（0=不限；single 模式恒为 1）
     tap_s: float = 0.03
     max_sigma: float = 80.0
 

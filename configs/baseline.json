@@ -90,6 +90,7 @@
     "cooldown_s": 0.154,
     "followup_cooldown_s": 0.45,
     "followup_dwell_s": 0.1,
+    "max_shots_per_target": 3,
     "tap_s": 0.03,
     "max_sigma": 80.0
   },
