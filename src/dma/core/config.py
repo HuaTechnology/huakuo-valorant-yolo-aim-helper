@@ -124,11 +124,13 @@ class PolicyCfg:
 
 @dataclass(frozen=True, slots=True)
 class FireCfg:
-    mode: str = "single"             # off | single | auto
+    mode: str = "single"             # off | single | cadence | auto
     radius: float = 9.0
     inset: float = 0.06
     dwell_s: float = 0.04
     cooldown_s: float = 0.12
+    followup_cooldown_s: float = 0.45   # 同一目标后续枪的最小间隔（cadence）
+    followup_dwell_s: float = 0.10      # 后续枪要求的稳定时间（瞄准了再打）
     tap_s: float = 0.03
     max_sigma: float = 80.0
 
@@ -305,7 +307,7 @@ ENUMS: Dict[str, Tuple[str, ...]] = {
     "vision.roi": ("off", "center", "target"),
     "vision.head_mode": ("auto", "class", "ratio"),
     "aim.controller": ("predictive", "legacy"),
-    "fire.mode": ("off", "single", "auto"),
+    "fire.mode": ("off", "single", "cadence", "auto"),
     "output.protocol": ("v1", "v2"),
     "runtime.log_level": ("DEBUG", "INFO", "WARNING", "ERROR"),
 }

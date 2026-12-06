@@ -106,11 +106,20 @@ class FireController:
         if dwell < cfg.dwell_s:
             return self._decide(False, "settling", preview.residual, dwell)
 
-        if now - self._last_fire < cfg.cooldown_s:
+        # cadence 模式：对同一个目标的**后续枪**要更慢、更稳（瞄准了再打）；
+        # 第一枪完全保持 single 的行为。
+        repeat = bool(self._fired_tid == target.tid)
+        need_dwell = float(getattr(cfg, "followup_dwell_s", cfg.dwell_s)) if repeat else cfg.dwell_s
+        need_cool = float(getattr(cfg, "followup_cooldown_s", cfg.cooldown_s)) if repeat else cfg.cooldown_s
+
+        if now - self._last_fire < need_cool:
             return self._decide(False, "cooldown", preview.residual, dwell)
 
-        if cfg.mode == "single" and self._fired_tid == target.tid:
+        if cfg.mode == "single" and repeat:
             return self._decide(False, "already-fired", preview.residual, dwell)
+
+        if dwell < need_dwell:
+            return self._decide(False, "settling", preview.residual, dwell)
 
         self._press_until = now + cfg.tap_s
         self._last_fire = now
