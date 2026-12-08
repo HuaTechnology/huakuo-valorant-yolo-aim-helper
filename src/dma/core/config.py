@@ -118,6 +118,7 @@ class PolicyCfg:
     top_mask: float = 0.08
     bottom_mask: float = 0.12
     head_ratio: float = 0.11
+    head_bias_px: float = 4.0         # 纯像素头点：瞄准点 = 框顶下方 N 像素
     prefer_head: bool = True
     min_hits: int = 1
 
@@ -274,6 +275,7 @@ _f("选靶", "policy.coast_s", "目标隐身容忍", 0.0, 0.6, 0.01, "s")
 _f("选靶", "policy.head_bonus", "头部优先奖励", 0.0, 120.0, 2.0, "px")
 _f("选靶", "policy.top_mask", "顶部忽略比例", 0.0, 0.40, 0.01)
 _f("选靶", "policy.bottom_mask", "底部忽略比例", 0.0, 0.45, 0.01)
+_f("选靶", "policy.head_bias_px", "头点像素偏移", 0.0, 40.0, 0.5, "px", "head_mode=px 时：框顶下方多少像素")
 _f("选靶", "policy.head_ratio", "头部比例(无头类时)", 0.0, 0.40, 0.005, "", "用带 head 类的模型可免标定")
 _f("选靶", "policy.min_hits", "选靶最少命中帧", 1, 6, 1, "帧")
 
@@ -308,7 +310,7 @@ ENUMS: Dict[str, Tuple[str, ...]] = {
     "capture.fourcc": ("MJPG", "YUYV"),
     "vision.letterbox": ("auto", "on", "off"),
     "vision.roi": ("off", "center", "target"),
-    "vision.head_mode": ("auto", "class", "ratio"),
+    "vision.head_mode": ("auto", "class", "ratio", "px"),
     "aim.controller": ("predictive", "legacy"),
     "fire.mode": ("off", "single", "cadence", "auto"),
     "output.protocol": ("v1", "v2"),

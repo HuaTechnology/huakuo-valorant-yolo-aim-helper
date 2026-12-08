@@ -69,6 +69,9 @@ class TargetPolicy:
         box = track.box
         if track.is_head and self.head_mode != "ratio":
             return (box.cx, box.cy), True
+        if self.head_mode == "px":
+            # 纯像素偏移：与框高无关，方向/数值都是线性的，便于现场标定
+            return (box.cx, box.y1 + float(getattr(self.cfg, "head_bias_px", 4.0))), False
         return (box.cx, box.y1 + box.h * self.cfg.head_ratio), False
 
     def _fuse(self, tracks: Sequence[Track]) -> List[Tuple[Track, Tuple[float, float], bool]]:

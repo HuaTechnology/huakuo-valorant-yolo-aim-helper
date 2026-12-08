@@ -23,7 +23,7 @@
     ],
     "intra_threads": 2,
     "roi": "off",
-    "head_mode": "ratio",
+    "head_mode": "px",
     "roi_size": 512,
     "target_classes": [
       "body",
@@ -79,6 +79,7 @@
     "top_mask": 0.08,
     "bottom_mask": 0.12,
     "head_ratio": 0.14,
+    "head_bias_px": 4.0,
     "prefer_head": true,
     "min_hits": 1
   },
