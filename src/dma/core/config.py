@@ -156,6 +156,7 @@ class OutputCfg:
     max_per_report: int = 127
     heartbeat_ms: int = 100
     write_timeout_s: float = 0.02
+    reconnect_s: float = 1.0          # 串口打不开时的重试间隔（serial_link 使用）
     dry_run: bool = False
 
 
@@ -294,6 +295,7 @@ _f("输出", "output.report_hz", "HID 报告率", 60, 1000, 10, "Hz")
 _f("输出", "output.gain", "鼠标增益(counts/px)", 0.2, 20.0, 0.05, "×", "1 屏幕像素对应的鼠标计数；必须实测，常见 3~10")
 _f("输出", "output.max_per_report", "单报告最大位移", 1, 127, 1, "counts", "HID int8 上限 127")
 _f("输出", "output.heartbeat_ms", "心跳周期", 20, 1000, 10, "ms")
+_f("输出", "output.reconnect_s", "串口重连间隔", 0.2, 10.0, 0.2, "s")
 _f("输出", "output.write_timeout_s", "写超时", 0.002, 0.2, 0.002, "s")
 
 _f("运行时", "runtime.control_hz", "控制频率", 30, 1000, 10, "Hz")

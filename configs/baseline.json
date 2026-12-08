@@ -78,7 +78,7 @@
     "head_bonus": 28.0,
     "top_mask": 0.08,
     "bottom_mask": 0.12,
-    "head_ratio": 0.12,
+    "head_ratio": 0.09,
     "prefer_head": true,
     "min_hits": 1
   },
@@ -103,6 +103,7 @@
     "max_per_report": 127,
     "heartbeat_ms": 100,
     "write_timeout_s": 0.02,
+    "reconnect_s": 1.0,
     "dry_run": false
   },
   "runtime": {
