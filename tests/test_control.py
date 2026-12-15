@@ -300,24 +300,3 @@ def test_sim_survives_a_wrong_apply_window():
     assert bad.on_target < 0.2        # 极限环：几乎打不到
     assert ok.on_target > 0.9         # 加了下限后恢复正常
     assert ok.rms_px < bad.rms_px * 0.2
-
-
-# ---------------------------------------------------------------------------
-# recoil aim-center gradual shift after the stable shots
-# ---------------------------------------------------------------------------
-def test_recoil_aim_shift_ramps_after_stable_shots():
-    from dma.control.recoil import RecoilController
-    from dma.core.config import RecoilCfg
-
-    cfg = RecoilCfg(enabled=True, stable_shots=3, aim_shift_px=30.0,
-                    aim_shift_ramp_s=0.5, aim_shift_hold_s=0.5, aim_shift_decay_s=0.5)
-    r = RecoilController(cfg)
-    r.on_shot(0.0)
-    r.on_shot(0.2)
-    assert r.aim_offset(0.2) == (0.0, 0.0)            # 前两枪不动
-    r.on_shot(0.4)
-    assert r.aim_offset(0.4) == (0.0, 0.0)            # 第 3 枪刚开出，开始渐变
-    assert r.aim_offset(0.65)[1] == pytest.approx(-15.0)   # 半程
-    assert r.aim_offset(0.9)[1] == pytest.approx(-30.0)    # 渐变完成
-    assert r.aim_offset(2.0)[1] == pytest.approx(0.0)      # 停火后回落
-    assert r.aim_offset(2.5)[1] == pytest.approx(0.0)

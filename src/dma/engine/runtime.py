@@ -291,7 +291,6 @@ class Engine:
                 # new target: the integrator belongs to the old one, never let it
                 # pull the crosshair back towards where the previous enemy was
                 self.controller.reset()
-                self.recoil.reset()   # 新目标=新一梭子，后坐力上移归零
                 self._ctrl_tid = target.tid
             elif target is None:
                 self._ctrl_tid = None
@@ -312,10 +311,6 @@ class Engine:
         det_age = max(0.0, now - det.capture_ts) if det is not None else 0.0
         lead_s = self.latency.loop_s + det_age
 
-        # 第 3 枪之后把「吸附中心」逐渐上移（准星机制本身上跳，只拉鼠标没用）
-        r_off = self.recoil.aim_offset(now) if target is not None else (0.0, 0.0)
-        aim_center = (self._center[0] + r_off[0], self._center[1] + r_off[1])
-
         if can_aim and target is not None:
             inp = ControlInput(
                 now=now,
@@ -324,7 +319,7 @@ class Engine:
                 vel_xy=(target.track.vx, target.track.vy),
                 cam_now=self.cam,
                 cam_meas=self._cam_meas,
-                center=aim_center,
+                center=self._center,
                 age_s=det_age + self.latency.loop_s * aim_cfg.latency_split,
                 # never let a bad latency estimate collapse the effect window:
                 # one 60 fps frame is the physical lower bound for "command lands"
@@ -358,10 +353,10 @@ class Engine:
                 target.track.vy * lead + self._cam_meas[1] - cam_impact[1],
             )
             preview = ImpactPreview(
-                impact_xy=aim_center,
+                impact_xy=self._center,
                 target_xy=target_pt,
                 box=target.screen_box.translate(delta[0], delta[1]),
-                residual=math.hypot(target_pt[0] - aim_center[0], target_pt[1] - aim_center[1]),
+                residual=math.hypot(target_pt[0] - self._center[0], target_pt[1] - self._center[1]),
             )
             decision = self.fire.update(target, preview, target.track.sigma, now)
         else:
