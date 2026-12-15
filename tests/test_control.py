@@ -183,15 +183,19 @@ def test_policy_coasts_when_nothing_visible():
 
 
 def test_policy_switch_hysteresis():
+    """多人同屏：先锁定的目标优先，别人再近也不抢；锁定目标消失才换下一个。"""
     pol = TargetPolicy(PolicyCfg(switch_margin=40.0, fov_radius=900.0), 1280, 720)
     first = pol.select([_track(1, 700, 360)], (0.0, 0.0), (640.0, 360.0), 0.0)
     assert first.tid == 1
-    # 71.6 vs 39.9 + 40 margin: the closer target must not steal the lock
+    # 目标2明显更近（6px vs 60px）也不能抢走锁定
     second = pol.select([_track(1, 700, 360), _track(2, 646, 360)], (0.0, 0.0), (640.0, 360.0), 0.1)
     assert second.tid == 1
-    # a target that is clearly closer does take over
-    third = pol.select([_track(1, 760, 360), _track(2, 646, 360)], (0.0, 0.0), (640.0, 360.0), 0.2)
-    assert third.tid == 2
+    # 目标1走了，这帧只剩目标2 → 不马上跳过去（coast 期间先等一等）
+    third = pol.select([_track(2, 646, 360, ts=0.2)], (0.0, 0.0), (640.0, 360.0), 0.2)
+    assert third == pol._last  # coast 返回上一次的状态
+    # 超过 coast_s 后目标1仍不在 → 换到画面里离准星最近的目标2
+    fourth = pol.select([_track(2, 646, 360, ts=0.6)], (0.0, 0.0), (640.0, 360.0), 0.6)
+    assert fourth.tid == 2
 
 
 def test_policy_rejects_head_cropped_by_top_mask():
@@ -325,3 +329,14 @@ def test_recoil_pattern_offset_accumulates_and_resets():
     assert off[2] == pytest.approx(3.15 * 720 / 70.5, rel=0.02)
     assert off[3] == pytest.approx(6.35 * 720 / 70.5, rel=0.02)
     assert r.aim_offset(t + 1.5, 720.0) == (0.0, 0.0)  # 停火后归零
+
+
+def test_policy_sticky_lock_survives_track_id_churn():
+    """tracker 每帧换 id（检测抖动/重建轨）时，仍应继续锁同一个人，不被旁边更近的人抢走。"""
+    pol = TargetPolicy(PolicyCfg(switch_margin=40.0, fov_radius=900.0, relock_iou=0.25), 1280, 720)
+    first = pol.select([_track(1, 700, 360)], (0.0, 0.0), (640.0, 360.0), 0.0)
+    assert first.tid == 1
+    # 下一帧：同一个敌人换了 tid=2，旁边多了一个更靠近准星的 tid=3
+    second = pol.select([_track(2, 700, 360), _track(3, 646, 360)], (0.0, 0.0), (640.0, 360.0), 0.1)
+    assert second.tid == 2            # 通过画面框 IoU 认回同一个人
+    assert pol.switches == 1          # 只有首次上锁算一次，重连不算换靶

@@ -121,6 +121,8 @@ class PolicyCfg:
     head_bias_px: float = 4.0         # 纯像素头点：瞄准点 = 框顶下方 N 像素
     prefer_head: bool = True
     min_hits: int = 1
+    sticky_lock: bool = True         # 锁定后不换靶：先打完当前目标
+    relock_iou: float = 0.25         # track id 变了但框重叠 >= 此值 → 视作同一目标
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +279,7 @@ _f("选靶", "policy.fov_radius", "视野半径", 80.0, 1200.0, 10.0, "px")
 _f("选靶", "policy.lock_radius", "外推漂移上限", 20.0, 500.0, 5.0, "px",
    "目标丢失后允许外推的最大距离，超过即放弃，防止追着幻影跑")
 _f("选靶", "policy.switch_margin", "换靶迟滞", 0.0, 300.0, 5.0, "px")
+_f("选靶", "policy.relock_iou", "同目标重连 IoU", 0.0, 0.9, 0.05, "", "track id 变了但框重叠超过这个值，仍视为同一目标（不换靶）")
 _f("选靶", "policy.coast_s", "目标隐身容忍", 0.0, 0.6, 0.01, "s")
 _f("选靶", "policy.head_bonus", "头部优先奖励", 0.0, 120.0, 2.0, "px")
 _f("选靶", "policy.top_mask", "顶部忽略比例", 0.0, 0.40, 0.01)

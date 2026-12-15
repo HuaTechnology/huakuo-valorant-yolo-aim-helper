@@ -118,14 +118,19 @@ class TargetPolicy:
         center: Tuple[float, float],
         now: float,
     ) -> Optional[TargetState]:
+        """选择目标。
+
+        先后（优先级）：
+        1. 已经锁定的目标 —— 只要它还在画面里就一直打它，别人再近也不抢；
+        2. track id 变了（检测抖动导致重新建轨）但框和锁定目标重叠 —— 还是同一个人，
+           继续锁它（``relock_iou``），不算换靶；
+        3. 锁定目标真的不见了 —— 才按「离准星最近（头有加分）」挑下一个。
+        """
         cfg = self.cfg
         cx, cy = center
         cam_x, cam_y = cam
 
-        best: Optional[TargetState] = None
-        best_score = math.inf
-        candidates = 0
-
+        cands: List[TargetState] = []
         for trk, (wx, wy), is_head in self._fuse(list(tracks)):
             if trk.hits < cfg.min_hits:
                 continue
@@ -148,15 +153,13 @@ class TargetPolicy:
             dist = math.hypot(sx - cx, sy - cy)
             if dist > cfg.fov_radius:
                 continue
-            candidates += 1
             score = dist
             if is_head and cfg.prefer_head:
                 score -= cfg.head_bonus
             if self._current_tid is not None and trk.tid != self._current_tid:
                 score += cfg.switch_margin
-            if score < best_score:
-                best_score = score
-                best = TargetState(
+            cands.append(
+                TargetState(
                     track=trk,
                     aim_world=(wx, wy),
                     box_world=trk.box,
@@ -166,40 +169,65 @@ class TargetPolicy:
                     score=score,
                     coasting=False,
                 )
+            )
 
-        if best is not None:
-            if self._current_tid != best.tid:
+        # ---- 1) 已锁定的目标优先：还看得到就继续打它 ----
+        if getattr(cfg, "sticky_lock", True) and self._current_tid is not None:
+            for c in cands:
+                if c.track.tid == self._current_tid:
+                    self._last = c
+                    self._last_seen = now
+                    return c
+            # ---- 2) id 变了，但框和上次锁的目标重叠 → 还是同一个人 ----
+            if self._last is not None and cands:
+                best_iou = 0.0
+                best_c: Optional[TargetState] = None
+                for c in cands:
+                    iou = c.screen_box.iou(self._last.screen_box)
+                    if iou > best_iou:
+                        best_iou, best_c = iou, c
+                if best_c is not None and best_iou >= float(getattr(cfg, "relock_iou", 0.25)):
+                    self._current_tid = best_c.track.tid
+                    self._last = best_c
+                    self._last_seen = now
+                    return best_c
+
+        if cands:
+            best = min(cands, key=lambda c: (c.score, c.track.tid))
+            if self._current_tid != best.track.tid:
                 self.switches += 1
-            self._current_tid = best.tid
+            self._current_tid = best.track.tid
             self._last = best
             self._last_seen = now
             return best
 
-        # nobody visible: coast on the last known state for a moment
-        if self._last is not None and (now - self._last_seen) <= cfg.coast_s:
-            dt = now - self._last.track.last_ts
-            wx = self._last.aim_world[0] + self._last.track.vx * dt
-            wy = self._last.aim_world[1] + self._last.track.vy * dt
-            # Do not chase a phantom that has already been extrapolated further
-            # than ``lock_radius``: that means the velocity estimate was garbage
-            # (dash / teleport) and the dead-reckoned point is meaningless.
-            if math.hypot(wx - self._last.aim_world[0], wy - self._last.aim_world[1]) > cfg.lock_radius:
-                self._current_tid = None
-                self._last = None
-                return None
-            coast = TargetState(
-                track=self._last.track,
-                aim_world=(wx, wy),
-                box_world=self._last.box_world.translate(self._last.track.vx * dt, self._last.track.vy * dt),
-                screen_xy=(wx - cam_x, wy - cam_y),
-                screen_box=self._last.screen_box.translate(self._last.track.vx * dt, self._last.track.vy * dt),
-                is_head=self._last.is_head,
-                score=self._last.score,
-                coasting=True,
-            )
+        # ---- 3) 视野里没人：按 coast_s 外推续一下 ----
+        coast = self._coast(now, cam_x, cam_y)
+        if coast is not None:
             self._last = coast
             return coast
 
         self._current_tid = None
         self._last = None
         return None
+
+    # ------------------------------------------------------------------
+    def _coast(self, now: float, cam_x: float, cam_y: float) -> Optional[TargetState]:
+        """外推上一次目标（短暂丢失时的续命状态）。过期或外推过头返回 None。"""
+        if self._last is None or (now - self._last_seen) > self.cfg.coast_s:
+            return None
+        dt = now - self._last.track.last_ts
+        wx = self._last.aim_world[0] + self._last.track.vx * dt
+        wy = self._last.aim_world[1] + self._last.track.vy * dt
+        if math.hypot(wx - self._last.aim_world[0], wy - self._last.aim_world[1]) > self.cfg.lock_radius:
+            return None
+        return TargetState(
+            track=self._last.track,
+            aim_world=(wx, wy),
+            box_world=self._last.box_world.translate(self._last.track.vx * dt, self._last.track.vy * dt),
+            screen_xy=(wx - cam_x, wy - cam_y),
+            screen_box=self._last.screen_box.translate(self._last.track.vx * dt, self._last.track.vy * dt),
+            is_head=self._last.is_head,
+            score=self._last.score,
+            coasting=True,
+        )
