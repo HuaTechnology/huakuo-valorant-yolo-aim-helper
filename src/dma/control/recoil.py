@@ -41,7 +41,8 @@ class RecoilController:
         if now - self._last_shot > 0.6:
             self._shots = 0
         self._last_shot = now
-        self._shots += 1
+        # 上限保护：连发计数不允许无限累积（否则吸附中心会被顶到上限）
+        self._shots = min(self._shots + 1, cfg.stable_shots + 8)
 
     def aim_offset(self, now: float) -> tuple[float, float]:
         """Screen-space offset to ADD to the aim center, to follow the crosshair rise.

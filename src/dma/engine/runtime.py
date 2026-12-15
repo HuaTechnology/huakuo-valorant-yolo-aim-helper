@@ -291,6 +291,9 @@ class Engine:
                 # new target: the integrator belongs to the old one, never let it
                 # pull the crosshair back towards where the previous enemy was
                 self.controller.reset()
+                # 换目标 = 新的一梭子：后坐力的连发计数必须清零，
+                # 否则上一局的 {shots} 会累加，吸附中心被永久顶到上限（看起来就是完全不吸附）。
+                self.recoil.reset()
                 self._ctrl_tid = target.tid
             elif target is None:
                 self._ctrl_tid = None
