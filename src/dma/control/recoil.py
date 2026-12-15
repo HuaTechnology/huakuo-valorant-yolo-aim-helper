@@ -43,6 +43,34 @@ class RecoilController:
         self._last_shot = now
         self._shots += 1
 
+    def aim_offset(self, now: float) -> tuple[float, float]:
+        """Screen-space offset to ADD to the aim center, to follow the crosshair rise.
+
+        The aim loop is closed: it always drives the enemy's aim point back to
+        ``center``.  A downward mouse pull alone is therefore cancelled by the loop
+        and the enemy stays under the screen center, while the bullets (recoil
+        pattern after the stable shots) go above it.  The fix is to move the
+        *set-point* itself upward by the recoil rise.
+        """
+        cfg = self.cfg
+        if not cfg.enabled or cfg.aim_shift_px <= 0.0:
+            return 0.0, 0.0
+        # first ``stable_shots`` shots are stable; from the next one the rise starts
+        extra = self._shots - cfg.stable_shots + 1
+        if extra <= 0:
+            return 0.0, 0.0
+        rise = min(cfg.aim_shift_max_px, extra * cfg.aim_shift_px)
+        elapsed = now - self._last_shot
+        if elapsed < 0.0:
+            return 0.0, 0.0
+        if elapsed <= cfg.aim_shift_hold_s:
+            factor = 1.0
+        elif elapsed <= cfg.aim_shift_hold_s + cfg.aim_shift_decay_s:
+            factor = 1.0 - (elapsed - cfg.aim_shift_hold_s) / max(1e-6, cfg.aim_shift_decay_s)
+        else:
+            factor = 0.0
+        return 0.0, -rise * factor
+
     def step(self, now: float, dt: float) -> tuple[float, float]:
         """Return the (dx, dy) pull to add to the controller output this tick."""
         cfg = self.cfg
