@@ -31,17 +31,55 @@ class RecoilController:
         self.cfg = cfg
         self._last_shot = -1e9
         self._shots = 0
+        self._pattern = self._parse_pattern(getattr(cfg, "pattern_deg", ""))
+
+    @staticmethod
+    def _parse_pattern(text: str):
+        out = []
+        for part in str(text).replace(";", ",").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                out.append(float(part))
+            except ValueError:
+                continue
+        return out
 
     def reset(self) -> None:
         self._last_shot = -1e9
         self._shots = 0
 
     def on_shot(self, now: float) -> None:
-        # 连发间隔超过 0.6s 视为新的一次扫射，重新从第 1 发算
-        if now - self._last_shot > 0.6:
+        # 连发间隔超过 pattern_reset_s 视为新的一次扫射，重新从第 1 发算
+        gap = float(getattr(self.cfg, "pattern_reset_s", 0.6))
+        if now - self._last_shot > gap:
             self._shots = 0
         self._last_shot = now
         self._shots += 1
+
+    def aim_offset(self, now: float, frame_h: float = 720.0) -> tuple[float, float]:
+        """吸附中心应该上移多少屏幕像素（返回 y 为负 = 向上）。
+
+        依据公开的 Valorant 武器数据：悍狼(Warden) 每发子弹的垂直后坐力（度）
+        约 0.45 / 0.9 / 1.8 / 3.2（13.09 调整后），连发时累加。
+        常见 bot 的做法（pattern compensation）是：把已知弹道按比例直接加在
+        瞄准目标上（而不是只拉一下鼠标）—— 因为闭环会把敌人重新拉回中心。
+        """
+        cfg = self.cfg
+        if not getattr(cfg, "enabled", False):
+            return 0.0, 0.0
+        comp = float(getattr(cfg, "pattern_comp", 0.0))
+        if comp <= 0.0 or not self._pattern or self._shots <= 0:
+            return 0.0, 0.0
+        gap = float(getattr(cfg, "pattern_reset_s", 0.6))
+        if now - self._last_shot > gap:
+            return 0.0, 0.0
+        n = min(self._shots, len(self._pattern))
+        deg = sum(self._pattern[:n])
+        vfov = float(getattr(cfg, "vfov_deg", 70.5)) or 70.5
+        px_per_deg = float(frame_h) / vfov
+        return 0.0, -deg * px_per_deg * comp
 
     def step(self, now: float, dt: float) -> tuple[float, float]:
         """Return the (dx, dy) pull to add to the controller output this tick."""

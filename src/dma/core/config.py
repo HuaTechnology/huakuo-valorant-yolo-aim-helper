@@ -145,6 +145,12 @@ class RecoilCfg:
     growth: float = 2.5              # 第 4 发起压枪量的倍数（悍狼：前 3 发稳、之后快速上扬）
     stable_shots: int = 3            # 前 N 发按 base 量补偿
     max_per_tick_px: float = 0.6     # 单 tick 上限，防止一帧抖一下
+    # -- 弹道补偿（参考公开的 Valorant 武器数据 + 常见 bot 做法） --
+    # 每发子弹的"垂直后坐力"（度）。默认值取 悍狼（Warden）13.09 调整后的数据。
+    pattern_deg: str = "0.45,0.9,1.8,3.2"
+    pattern_comp: float = 0.0        # 补偿比例 0..1（0=关闭）
+    pattern_reset_s: float = 0.60    # 停火超过多久算新的一梭子
+    vfov_deg: float = 70.5           # 垂直 FOV，用于把度换算成屏幕像素（16:9，103°水平）
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,6 +293,9 @@ _f("开火", "recoil.growth", "第4发起倍数", 1.0, 5.0, 0.1, "×", "悍狼�
 _f("开火", "recoil.stable_shots", "稳定发数", 0, 10, 1, "发")
 _f("开火", "recoil.window_s", "压枪窗口", 0.05, 0.60, 0.01, "s")
 _f("开火", "recoil.max_per_tick_px", "压枪单tick上限", 0.1, 3.0, 0.1, "px")
+_f("开火", "recoil.pattern_comp", "弹道补偿比例", 0.0, 1.0, 0.05, "×", "按悍狼每发垂直后坐力（度）累加，乘这个比例后把吸附中心上移")
+_f("开火", "recoil.pattern_reset_s", "弹道重置时间", 0.1, 2.0, 0.05, "s", "停火超过这个时间视为新的一梭子，累计清空")
+_f("开火", "recoil.vfov_deg", "垂直FOV", 30.0, 110.0, 0.5, "°", "用于度→像素换算；开镜 2x 时像素值约翻倍")
 _f("开火", "fire.dwell_s", "稳定驻留时间", 0.0, 0.30, 0.005, "s")
 _f("开火", "fire.cooldown_s", "连发间隔", 0.02, 0.60, 0.005, "s")
 _f("开火", "fire.tap_s", "点按时长", 0.005, 0.15, 0.005, "s")

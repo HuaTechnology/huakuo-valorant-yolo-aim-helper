@@ -311,6 +311,10 @@ class Engine:
         det_age = max(0.0, now - det.capture_ts) if det is not None else 0.0
         lead_s = self.latency.loop_s + det_age
 
+        frame_h = float(self._center[1]) * 2.0
+        r_off = self.recoil.aim_offset(now, frame_h) if target is not None else (0.0, 0.0)
+        aim_center = (self._center[0] + r_off[0], self._center[1] + r_off[1])
+
         if can_aim and target is not None:
             inp = ControlInput(
                 now=now,
@@ -319,7 +323,7 @@ class Engine:
                 vel_xy=(target.track.vx, target.track.vy),
                 cam_now=self.cam,
                 cam_meas=self._cam_meas,
-                center=self._center,
+                center=aim_center,
                 age_s=det_age + self.latency.loop_s * aim_cfg.latency_split,
                 # never let a bad latency estimate collapse the effect window:
                 # one 60 fps frame is the physical lower bound for "command lands"
@@ -353,10 +357,10 @@ class Engine:
                 target.track.vy * lead + self._cam_meas[1] - cam_impact[1],
             )
             preview = ImpactPreview(
-                impact_xy=self._center,
+                impact_xy=aim_center,
                 target_xy=target_pt,
                 box=target.screen_box.translate(delta[0], delta[1]),
-                residual=math.hypot(target_pt[0] - self._center[0], target_pt[1] - self._center[1]),
+                residual=math.hypot(target_pt[0] - aim_center[0], target_pt[1] - aim_center[1]),
             )
             decision = self.fire.update(target, preview, target.track.sigma, now)
         else:

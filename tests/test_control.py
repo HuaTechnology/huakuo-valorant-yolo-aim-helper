@@ -300,3 +300,28 @@ def test_sim_survives_a_wrong_apply_window():
     assert bad.on_target < 0.2        # 极限环：几乎打不到
     assert ok.on_target > 0.9         # 加了下限后恢复正常
     assert ok.rms_px < bad.rms_px * 0.2
+
+
+# ---------------------------------------------------------------------------
+# recoil pattern compensation (Valorant weapon vertical recoil -> aim offset)
+# ---------------------------------------------------------------------------
+def test_recoil_pattern_offset_accumulates_and_resets():
+    from dma.control.recoil import RecoilController
+    from dma.core.config import RecoilCfg
+
+    cfg = RecoilCfg(enabled=True, pattern_deg="0.45,0.9,1.8,3.2",
+                    pattern_comp=1.0, pattern_reset_s=0.6, vfov_deg=70.5)
+    r = RecoilController(cfg)
+    assert r.aim_offset(1.0, 720.0) == (0.0, 0.0)     # 没开枪 → 无偏移
+    t = 1.0
+    off = []
+    for _ in range(4):
+        r.on_shot(t)
+        off.append(-r.aim_offset(t, 720.0)[1])
+        t += 0.2
+    # 720/70.5 ≈ 10.2 px/度；累加 0.45 / 1.35 / 3.15 / 6.35 度
+    assert off[0] == pytest.approx(0.45 * 720 / 70.5, rel=0.02)
+    assert off[1] == pytest.approx(1.35 * 720 / 70.5, rel=0.02)
+    assert off[2] == pytest.approx(3.15 * 720 / 70.5, rel=0.02)
+    assert off[3] == pytest.approx(6.35 * 720 / 70.5, rel=0.02)
+    assert r.aim_offset(t + 1.5, 720.0) == (0.0, 0.0)  # 停火后归零
