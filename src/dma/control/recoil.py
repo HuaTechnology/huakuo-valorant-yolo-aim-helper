@@ -31,46 +31,45 @@ class RecoilController:
         self.cfg = cfg
         self._last_shot = -1e9
         self._shots = 0
+        self._shift_t0: Optional[float] = None   # 第 stable_shots 枪的时刻（上移起点）
 
     def reset(self) -> None:
         self._last_shot = -1e9
         self._shots = 0
+        self._shift_t0 = None
 
     def on_shot(self, now: float) -> None:
         # 连发间隔超过 0.6s 视为新的一次扫射，重新从第 1 发算
         if now - self._last_shot > 0.6:
             self._shots = 0
+            self._shift_t0 = None
         self._last_shot = now
-        # 上限保护：连发计数不允许无限累积（否则吸附中心会被顶到上限）
-        self._shots = min(self._shots + 1, self.cfg.stable_shots + 8)
+        self._shots += 1
+        if self._shots >= self.cfg.stable_shots and self._shift_t0 is None:
+            # 第 stable_shots 枪之后开始：吸附中心逐渐上移
+            self._shift_t0 = now
 
     def aim_offset(self, now: float) -> tuple[float, float]:
-        """Screen-space offset to ADD to the aim center, to follow the crosshair rise.
+        """吸附中心的上移量（屏幕坐标，y 负 = 向上）。
 
-        The aim loop is closed: it always drives the enemy's aim point back to
-        ``center``.  A downward mouse pull alone is therefore cancelled by the loop
-        and the enemy stays under the screen center, while the bullets (recoil
-        pattern after the stable shots) go above it.  The fix is to move the
-        *set-point* itself upward by the recoil rise.
+        闭环会把敌人一直拉回屏幕中心，所以只拉鼠标（压枪）没有用：
+        第 3 枪之后准星机制本身上跳，必须让瞄准点（吸附中心）也跟着上移。
+        从上移起点开始按比例在 aim_shift_ramp_s 内逐渐升到 aim_shift_px 并保持。
         """
         cfg = self.cfg
-        if not cfg.enabled or cfg.aim_shift_px <= 0.0:
+        if not cfg.enabled or cfg.aim_shift_px <= 0.0 or self._shift_t0 is None:
             return 0.0, 0.0
-        # first ``stable_shots`` shots are stable; from the next one the rise starts
-        extra = self._shots - cfg.stable_shots + 1
-        if extra <= 0:
+        elapsed = now - self._shift_t0
+        if elapsed <= 0.0:
             return 0.0, 0.0
-        rise = min(cfg.aim_shift_max_px, extra * cfg.aim_shift_px)
-        elapsed = now - self._last_shot
-        if elapsed < 0.0:
+        frac = min(1.0, elapsed / max(1e-3, cfg.aim_shift_ramp_s))
+        # 停火一段时间后逐渐回落到中心（否则会一直抬着准星）
+        since = now - self._last_shot
+        if since > cfg.aim_shift_hold_s + cfg.aim_shift_decay_s:
             return 0.0, 0.0
-        if elapsed <= cfg.aim_shift_hold_s:
-            factor = 1.0
-        elif elapsed <= cfg.aim_shift_hold_s + cfg.aim_shift_decay_s:
-            factor = 1.0 - (elapsed - cfg.aim_shift_hold_s) / max(1e-6, cfg.aim_shift_decay_s)
-        else:
-            factor = 0.0
-        return 0.0, -rise * factor
+        if since > cfg.aim_shift_hold_s:
+            frac *= 1.0 - (since - cfg.aim_shift_hold_s) / max(1e-3, cfg.aim_shift_decay_s)
+        return 0.0, -cfg.aim_shift_px * frac
 
     def step(self, now: float, dt: float) -> tuple[float, float]:
         """Return the (dx, dy) pull to add to the controller output this tick."""

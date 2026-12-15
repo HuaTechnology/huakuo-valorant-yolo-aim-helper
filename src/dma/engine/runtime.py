@@ -291,9 +291,7 @@ class Engine:
                 # new target: the integrator belongs to the old one, never let it
                 # pull the crosshair back towards where the previous enemy was
                 self.controller.reset()
-                # 换目标 = 新的一梭子：后坐力的连发计数必须清零，
-                # 否则上一局的 {shots} 会累加，吸附中心被永久顶到上限（看起来就是完全不吸附）。
-                self.recoil.reset()
+                self.recoil.reset()   # 新目标=新一梭子，后坐力上移归零
                 self._ctrl_tid = target.tid
             elif target is None:
                 self._ctrl_tid = None
@@ -314,11 +312,8 @@ class Engine:
         det_age = max(0.0, now - det.capture_ts) if det is not None else 0.0
         lead_s = self.latency.loop_s + det_age
 
-        # 后坐上跳补偿：闭环会把敌人拉回屏幕中心，只拉鼠标没用；
-        # 要把"吸附中心"本身按后坐力上移，瞄准点才会跟着准星走。
-        r_off = (0.0, 0.0)
-        if target is not None:
-            r_off = self.recoil.aim_offset(now) if hasattr(self.recoil, "aim_offset") else (0.0, 0.0)
+        # 第 3 枪之后把「吸附中心」逐渐上移（准星机制本身上跳，只拉鼠标没用）
+        r_off = self.recoil.aim_offset(now) if target is not None else (0.0, 0.0)
         aim_center = (self._center[0] + r_off[0], self._center[1] + r_off[1])
 
         if can_aim and target is not None:

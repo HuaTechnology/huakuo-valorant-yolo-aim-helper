@@ -145,12 +145,10 @@ class RecoilCfg:
     growth: float = 2.5              # 第 4 发起压枪量的倍数（悍狼：前 3 发稳、之后快速上扬）
     stable_shots: int = 3            # 前 N 发按 base 量补偿
     max_per_tick_px: float = 0.6     # 单 tick 上限，防止一帧抖一下
-    # 准星上跳：第 stable_shots 发之后，瞄准点（吸附中心）每多发一枪上移的像素。
-    # 鼠标下拉不能解决这个问题——闭环吸附会把敌人拉回屏幕中心，所以要把吸附中心本身抬高。
-    aim_shift_px: float = 0.0        # 每多发一枪，瞄准中心上移多少屏幕像素
-    aim_shift_max_px: float = 80.0   # 上移上限
-    aim_shift_hold_s: float = 0.35   # 停火后保持多久
-    aim_shift_decay_s: float = 0.35  # 之后线性回落到 0
+    aim_shift_px: float = 0.0        # 第 stable_shots 枪之后，吸附中心逐渐上移的总像素
+    aim_shift_ramp_s: float = 0.40   # 上移用多长时间完成（逐渐而非跳变）
+    aim_shift_hold_s: float = 0.50   # 停火后保持多久
+    aim_shift_decay_s: float = 0.50  # 之后逐渐回落到中心
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,10 +291,10 @@ _f("开火", "recoil.growth", "第4发起倍数", 1.0, 5.0, 0.1, "×", "悍狼�
 _f("开火", "recoil.stable_shots", "稳定发数", 0, 10, 1, "发")
 _f("开火", "recoil.window_s", "压枪窗口", 0.05, 0.60, 0.01, "s")
 _f("开火", "recoil.max_per_tick_px", "压枪单tick上限", 0.1, 3.0, 0.1, "px")
-_f("开火", "recoil.aim_shift_px", "第3枪后吸附上移", 0.0, 60.0, 0.5, "px", "连发超过稳定发数后，瞄准中心每多发一枪上移的像素")
-_f("开火", "recoil.aim_shift_max_px", "吸附上移上限", 0.0, 300.0, 1.0, "px")
-_f("开火", "recoil.aim_shift_hold_s", "上移保持时间", 0.0, 2.0, 0.01, "s")
-_f("开火", "recoil.aim_shift_decay_s", "上移回落时间", 0.0, 2.0, 0.01, "s")
+_f("开火", "recoil.aim_shift_px", "第3枪后吸附中心上移", 0.0, 120.0, 1.0, "px", "开满一梭子后吸附中心向上偏移的总量")
+_f("开火", "recoil.aim_shift_ramp_s", "上移渐变时间", 0.05, 2.0, 0.01, "s", "从 0 渐变到全部上移量所需时间")
+_f("开火", "recoil.aim_shift_hold_s", "上移保持时间", 0.0, 3.0, 0.05, "s")
+_f("开火", "recoil.aim_shift_decay_s", "上移回落时间", 0.05, 3.0, 0.05, "s")
 _f("开火", "fire.dwell_s", "稳定驻留时间", 0.0, 0.30, 0.005, "s")
 _f("开火", "fire.cooldown_s", "连发间隔", 0.02, 0.60, 0.005, "s")
 _f("开火", "fire.tap_s", "点按时长", 0.005, 0.15, 0.005, "s")

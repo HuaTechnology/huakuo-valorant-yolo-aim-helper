@@ -125,9 +125,9 @@
     "growth": 2.5,
     "stable_shots": 3,
     "max_per_tick_px": 0.6,
-    "aim_shift_px": 10.0,
-    "aim_shift_max_px": 80.0,
-    "aim_shift_hold_s": 0.35,
-    "aim_shift_decay_s": 0.35
+    "aim_shift_px": 30.0,
+    "aim_shift_ramp_s": 0.5,
+    "aim_shift_hold_s": 0.5,
+    "aim_shift_decay_s": 0.5
   }
 }
