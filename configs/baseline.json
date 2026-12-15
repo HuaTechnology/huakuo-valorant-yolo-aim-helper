@@ -128,7 +128,7 @@
     "stable_shots": 3,
     "max_per_tick_px": 0.6,
     "pattern_deg": "0.45,0.9,1.8,3.2",
-    "pattern_comp": 0.6,
+    "pattern_comp": 0.3,
     "pattern_reset_s": 0.6,
     "vfov_deg": 70.5
   }
