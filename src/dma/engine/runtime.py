@@ -24,9 +24,9 @@ from ..capture.grabber import FrameGrabber
 from ..capture.sources import FrameSource, open_source
 from ..control.controller import ControlInput, build_controller
 from ..control.fire import FireController, ImpactPreview
-from ..control.recoil import RecoilController
 from ..control.latency import LatencyEstimator
 from ..control.policy import TargetPolicy, TargetState
+from ..control.recoil import RecoilController
 from ..core.clock import DelayLine, FixedRate
 from ..core.config import Settings, diff
 from ..core.logging import StageLogger

@@ -13,7 +13,6 @@ without the view climbing off the target.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from ..core.config import RecoilCfg
 
