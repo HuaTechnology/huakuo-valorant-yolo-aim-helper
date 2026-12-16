@@ -1,185 +1,196 @@
-# 标定手册（CALIBRATION）
+<div align="right">
 
-> 代码基线：`src/dma`，schema 2。默认值取自 `src/dma/core/config.py`；实测结论来自 `docs/项目交接说明.md`。
-> 标定顺序固定：**模型/类别 → 头部瞄准点 → 输出灵敏度/增益 → 闭环延迟 → 验证清单**。前一项没通过，不要做后一项。
+[简体中文](zh-CN/CALIBRATION.md) | **English**
+
+</div>
+
+# Calibration Handbook (CALIBRATION)
+
+> ⚠️ **For learning, research and engineering study only.**
+> Do not use this project in any competitive or ranked setting. Automated aiming
+> violates the terms of service of most online games and may lead to permanent bans.
+> You are solely responsible for how you use it.
+
+> Code baseline: `src/dma`, schema 2. Defaults come from `src/dma/core/config.py`; measured conclusions are in `docs/MEASUREMENTS.md`.
+> The calibration order is fixed: **model/classes → head aim point → output sensitivity/gain → closed-loop latency → verification checklist**. Do not start the next item until the previous one passes.
 
 ---
 
-## 0. 前置条件
+## 0. Prerequisites
 
-| 条件 | 要求 | 检查 |
+| Condition | Requirement | Check |
 |---|---|---|
-| 游戏显示 | 无边框全屏、帧率不限制、关闭垂直同步 | 交接文档 §5 第 2 条：独占全屏会把 HDMI 锁 60 Hz |
-| 采集分辨率 | 与游戏原生分辨率一致（默认 1280×720） | `CvSource.describe()`、`capture.width/height`；交接文档 §5 第 10 条：不对齐会多 1–2 帧缩放延迟 |
-| 游戏内灵敏度 | 标定期间固定；关闭鼠标加速/原始输入以外的平滑 | 标定后不得再改 |
-| 模型 | `aim2 models inspect` 通过 | `vision.model`、`vision.target_classes/ignore_classes` |
-| 输出链路 | 串口能开、固件协议匹配 | `aim2 doctor`、`output.protocol` |
-| 安全环境 | 训练场/离线房间，准星周围没有队友 | `vision.ignore_classes` 已含 `teammate/ai/crosshair`，但模型仍可能误检 |
+| Game display | Borderless fullscreen, uncapped frame rate, vertical sync off | docs/MEASUREMENTS.md: exclusive fullscreen locks HDMI at 60 Hz |
+| Capture resolution | Same as the game's native resolution (default 1280×720) | `CvSource.describe()`, `capture.width/height`; docs/MEASUREMENTS.md: misalignment adds 1–2 frames of scaling latency |
+| In-game sensitivity | Fixed during calibration; mouse acceleration / smoothing beyond raw input off | must not be changed after calibration |
+| Model | `aim2 models inspect` passes | `vision.model`, `vision.target_classes/ignore_classes` |
+| Output link | Serial port opens, firmware protocol matches | `aim2 doctor`, `output.protocol` |
+| Safe environment | Practice range / offline room, no teammates around the crosshair | `vision.ignore_classes` already contains `teammate/ai/crosshair`, but the model can still misdetect |
 
 ---
 
-## 1. 模型与类别标定
+## 1. Model and class calibration
 
-### 1.1 检查命令
+### 1.1 Inspection commands
 
 ```bash
 cd ~/dma
 PYTHONPATH=src .venv/bin/python -m dma.cli models list
-PYTHONPATH=src .venv/bin/python -m dma.cli models inspect models/sjz320v8_kenny.onnx --json
+PYTHONPATH=src .venv/bin/python -m dma.cli models inspect YOLOv8 320×320 export --json
 PYTHONPATH=src .venv/bin/python -m dma.cli doctor --dry-run
 ```
 
-`tuning/calibration.py::model_report` 会给出：
+`tuning/calibration.py::model_report` reports:
 
-| 字段 | 含义 | 通过标准 |
+| Field | Meaning | Pass criterion |
 |---|---|---|
-| `format` | `e2e` / `yolov5` / `yolov8` | 与模型实际输出一致；`yolov8` 必须是 `letterbox` |
-| `targets` | 被 `vision.target_classes` 命中的类别名 | 至少一个；不能包含 `teammate/ai` |
-| `heads` | 被识别为 head 的类别 | 有 `head` 时可直接锁头；没有则要标定 `head_ratio` |
-| `errors` | 阻塞项 | 必须为空 |
-| `warnings` | 非阻塞提示 | 逐条确认（常见是「模型无 head 类」） |
+| `format` | `e2e` / `yolov5` / `yolov8` | matches the model's actual output; `yolov8` must use `letterbox` |
+| `targets` | class names hit by `vision.target_classes` | at least one; must not contain `teammate/ai` |
+| `heads` | classes recognised as head | with `head` you can lock the head directly; without it you must calibrate `head_ratio` |
+| `errors` | blocking items | must be empty |
+| `warnings` | non-blocking hints | confirm them one by one (commonly "the model has no head class") |
 
-本仓库三个模型的实测元数据：
+Measured metadata of the three models in this repository:
 
-| 模型 | 输入 | 输出 | 解码 | 类别 | head |
+| Model | Input | Output | Decoding | Classes | head |
 |---|---|---|---|---|---|
-| `sjz320v8_kenny.onnx`（`vision.model` 默认） | 320×320 | `[1,9,2100]` | `yolov8` | `body, head, teammate, ai, crosshair` | 有 |
-| `7-wa-v26s-320x.onnx`（当前 `config.json` 迁移后） | 320×320 | `[1,300,6]` | `e2e` | `st, qiu, dj, fyb, sg1..sg4` | 无 |
-| `黄瓦88元高精度_V5_640.onnx` | 640×640 | `[1,25200,7]` | `yolov5` | `head, body` | 有 |
+| YOLOv8 320×320 export (`vision.model` default) | 320×320 | `[1,9,2100]` | `yolov8` | `body, head, teammate, ai, crosshair` | yes |
+| End-to-end 320×320 export (example) | 320×320 | `[1,300,6]` | `e2e` | `st, qiu, dj, fyb, sg1..sg4` (class table of the example model) | no |
+| YOLOv5 640×640 export | 640×640 | `[1,25200,7]` | `yolov5` | `head, body` | yes |
 
-### 1.2 类别白名单/黑名单
+### 1.2 Class whitelist/blacklist
 
-- `vision.target_classes` 默认 `("body","head","st","person","enemy","target")`。
-- `vision.ignore_classes` 默认 `("teammate","ai","crosshair")`。
-- `ClassMap.is_targetable` 要求「在 target 中且不在 ignore 中」；`OnnxDetector.detect` 在 NMS 前就过滤，**被忽略的类别不会进入 tracker**。
-- 模型只有 `st`（7-wa）时，`st` 在 target 中，所以身体可打；`head` 不存在，锁头靠 `head_ratio`。
-- 模型有 `teammate` 时，即使 `target_classes` 误加，`ignore_classes` 也会兜底；但 `model_report` 仍会把「队友被列为 target」报成 error，要求你改配置而不是靠兜底。
+- `vision.target_classes` defaults to `("body","head","st","person","enemy","target")`.
+- `vision.ignore_classes` defaults to `("teammate","ai","crosshair")`.
+- `ClassMap.is_targetable` requires "in target and not in ignore"; `OnnxDetector.detect` filters before NMS, so **ignored classes never reach the tracker**.
+- When the model only has a body class (such as `st`), the body is shootable; without a `head` class, head locking can only rely on `head_ratio`.
+- When the model has `teammate`, `ignore_classes` still catches it even if `target_classes` is wrong; but `model_report` still reports "a teammate is listed as target" as an error, asking you to fix the configuration instead of relying on the fallback.
 
-### 1.3 实时确认
+### 1.3 Live confirmation
 
-1. `aim2 run --dry-run --duration 30 --no-hotkeys`（不开瞄准，先看检测）。
-2. 在 UI/日志里确认：框贴在身体/头上，类别名正确，远处小目标也能检出。
-3. 调 `vision.conf`（默认 0.35）与 `vision.iou`（默认 0.45）：漏检多降 conf，重复框多降 iou；一次只改一个。
-4. `vision.roi="center"/"target"` 只在目标始终在画面中心附近时使用；ROI 会改变 `Transform`，但反变换共用同一对象，不需要额外标定。
+1. `aim2 run --dry-run --duration 30 --no-hotkeys` (no aiming, look at detection first).
+2. In the UI/log confirm: boxes hug the body/head, class names are correct, distant small targets are also detected.
+3. Adjust `vision.conf` (default 0.35) and `vision.iou` (default 0.45): too many misses → lower conf; duplicated boxes → lower iou; change only one at a time.
+4. Use `vision.roi="center"/"target"` only when the target is always near the screen centre; ROI changes `Transform`, but the inverse transform shares the same object, so no extra calibration is needed.
 
 ---
 
-## 2. 头部瞄准点（head point）
+## 2. Head aim point
 
-### 2.1 有 head 类
+### 2.1 With a head class
 
-`TargetPolicy._fuse` 与 `_aim_point`（`control/policy.py`）：
+`TargetPolicy._fuse` and `_aim_point` (`control/policy.py`):
 
-- 每个 head 框尝试配对一个 body 框；条件：
-  - `head.area < body.area * 1.4`（head 不能比 body 还大）；
-  - `body_box.contains(head.cx, head.cy, margin=-0.02)`（head 中心在 body 框内，允许 2% 外扩）。
-- 配对成功：目标用 body 的身份（tid/速度来自 body），瞄准点用 **head 框中心**，`is_head=True`。
-- 配对失败：head 作为独立目标，瞄准点仍是 head 中心。
-- 选靶打分：`score = dist - head_bonus`（默认 28 px），`prefer_head=True` 时头部目标优先。
+- each head box tries to pair with a body box; conditions:
+  - `head.area < body.area * 1.4` (a head cannot be larger than a body);
+  - `body_box.contains(head.cx, head.cy, margin=-0.02)` (head centre inside the body box, 2% outward margin allowed).
+- Pairing succeeds: the target takes the body's identity (tid/velocity from body), the aim point uses the **head box centre**, `is_head=True`.
+- Pairing fails: the head becomes an independent target, the aim point is still the head centre.
+- Target scoring: `score = dist - head_bonus` (default 28 px); with `prefer_head=True`, head targets are preferred.
 
-因此有 head 类时**不需要** `policy.head_ratio`，也不要用它去微调；改 `head_bonus` 只影响「选谁」，不影响「瞄哪里」。
+So with a head class you do **not** need `policy.head_ratio`, and you should not use it for fine-tuning; changing `head_bonus` only affects "who is selected", not "where to aim".
 
-### 2.2 只有 body 类
+### 2.2 Body class only
 
-`_aim_point` 对非 head 目标返回：
+`_aim_point` returns for non-head targets:
 
 ```python
 (box.cx, box.y1 + box.h * policy.head_ratio)
 ```
 
-- 默认 `policy.head_ratio = 0.11`。
-- 当前 `config.json` 迁移后的值是 `0.1386`（v1 `HEAD_RATIO`，交接文档 §4 记录 ~0.139）。
-- 交接文档 §5 第 3 条：7-wa 只有 `st`（身体）类，锁头靠这个比例，**必须现场用红十字校准**；常见区间 0.08–0.15（交接文档 §6）。
+- default `policy.head_ratio = 0.11`.
+- the current migrated `config.json` value is `0.1386` (v1 `HEAD_RATIO`, docs/MEASUREMENTS.md §4 records ~0.139).
+- For body-only models head locking depends on this ratio, and it **must be calibrated on site with the red cross**; typical range 0.08–0.15 (see `docs/MEASUREMENTS.md`).
 
-为什么不能用一个固定值：
+Why a fixed value does not work:
 
-- 不同模型对「body 框」的定义不同（是否含头/头发/肩）；
-- 相机高度、FOV、目标距离会改变头顶在框内的相对位置；
-- 分辨率变化会改变框的像素高度，但比例理论上不变；换模型/换游戏必须重标。
+- different models define the "body box" differently (whether it includes the head/hair/shoulders);
+- camera height, FOV and target distance change where the top of the head sits inside the box;
+- a resolution change alters the box height in pixels, but the ratio should not change in theory; changing model/game requires recalibration.
 
-### 2.3 自动估计（有 head + body 的录制）
+### 2.3 Automatic estimation (recording with head + body)
 
 ```bash
-# 1) 录一段有 head/body 同时出现的会话（模型必须是 sjz 或黄瓦）
+# 1) record a session where head/body appear together (must use a model with a head class)
 PYTHONPATH=src .venv/bin/python -m dma.cli record --duration 60 --dry-run --no-hotkeys
 
-# 2) 用录制里的 head/body 配对估计中位数比例
+# 2) estimate the median ratio from head/body pairs in the recording
 PYTHONPATH=src .venv/bin/python -m dma.cli calibrate head --path out/telemetry/session_YYYYmmdd_HHMMSS.jsonl.gz
 ```
 
-`tuning/calibration.py::head_ratio_from_session`：
+`tuning/calibration.py::head_ratio_from_session`:
 
-- 只统计「head 中心落在 body 框内」的配对；
-- 需要 ≥20 个样本，否则返回 `None`；
-- 输出 `head_ratio` 建议和中位数样本数；
-- 命令会打印 `aim2 config set policy.head_ratio X` 的提示。
+- only counts pairs where the head centre falls inside the body box;
+- needs ≥20 samples, otherwise returns `None`;
+- outputs the `head_ratio` suggestion and the median sample count;
+- the command prints a hint for `aim2 config set policy.head_ratio X`.
 
-注意：`SessionRecorder.frame` 记录的是**类别过滤后**的检测；如果 `head` 不在 `vision.target_classes`，录制里就没有 head，无法估计。做这个标定时先把 `head` 放进 target，标定后再按需要调整。
+Note: `SessionRecorder.frame` records detections **after class filtering**; if `head` is not in `vision.target_classes`, the recording has no head and cannot be estimated. For this calibration put `head` into target first, then adjust as needed afterwards.
 
-### 2.4 手动校准（无 head 类 / 7-wa）
+### 2.4 Manual calibration (model without a head class)
 
-1. 打开 v1 的 PySide6 GUI（`qt_gui.py`，`./run_mac.sh gui` 或 `aim`），它提供预览 + 红十字叠加（交接文档 §6）。
-2. 站到训练场，让敌人（或假人）出现在中距离，保持静止。
-3. 拖 `HEAD_RATIO`，直到红十字落在头部中心；记录值。
-4. 换近距离/远距离各验证一次；如果同一个比例在远近都偏，说明模型框定义随距离变化，取中间值并接受误差。
-5. 写入 v2：
+1. Open the v1 PySide6 GUI (`qt_gui.py`, `./run_mac.sh gui` or `aim`); it provides preview plus red-cross overlay (docs/MEASUREMENTS.md §6).
+2. Stand in the practice range and let an enemy (or dummy) appear at medium distance, then keep still.
+3. Drag `HEAD_RATIO` until the red cross lands on the head centre; record the value.
+4. Verify once at close range and once at long range; if the same ratio is off at both, the model's box definition changes with distance — take the middle value and accept the error.
+5. Write it into v2:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m dma.cli config set policy.head_ratio 0.12
 ```
 
-6. `aim2 config get policy.head_ratio` 复核；重启 `aim2 run`（`policy` 支持热加载，但重启最干净）。
+6. Re-check with `aim2 config get policy.head_ratio`; restart `aim2 run` (`policy` supports hot reload, but a restart is cleanest).
 
-### 2.5 头部标定验收
+### 2.5 Head calibration acceptance
 
-| 检查 | 通过标准 |
+| Check | Pass criterion |
 |---|---|
-| 静止目标 | 准星稳定落在头部中心，不上下漂 |
-| 左右横移 | 瞄准点在头部，不落到肩膀/胸口 |
-| 远距离 | 框变小后仍在头部；误差随距离线性缩小 |
-| 开火 | `fire.reason` 能到 `fire`，不是长期 `off-target`（内缩框 `inset` 默认 0.06，瞄脖子也可能被接受，见 §5） |
-| 多目标 | 不因 head/body 重复框而两个 tid 抢锁 |
+| Stationary target | the crosshair settles on the head centre and does not drift up and down |
+| Left-right strafe | the aim point stays on the head, not on the shoulder/chest |
+| Long distance | still on the head when the box shrinks; the error shrinks linearly with distance |
+| Fire | `fire.reason` reaches `fire`, not a permanent `off-target` (the inset box `inset` defaults to 0.06, so aiming at the neck may also be accepted, see §5) |
+| Multiple targets | two tids do not fight for the lock because of duplicated head/body boxes |
 
 ---
 
-## 3. 灵敏度与增益标定
+## 3. Sensitivity and gain calibration
 
-### 3.1 为什么必须标
+### 3.1 Why it is mandatory
 
-世界坐标系的前提是：
+The world frame assumes:
 
 ```
-1 px 控制输出  ==  1 px 画面平移
+1 px of control output  ==  1 px of screen translation
 ```
 
-`MotionPlanner.add`（`transport/planner.py`）把控制器输出的 `dx` 乘以 `output.gain`，再按 HID counts 发送。游戏把 counts 转成画面像素的比例由「游戏内灵敏度 × DPI」决定。如果这个比例不是 1：
+`MotionPlanner.add` (`transport/planner.py`) multiplies the controller output `dx` by `output.gain` and then sends HID counts. The ratio at which the game converts counts into screen pixels is determined by "in-game sensitivity × DPI". If that ratio is not 1:
 
-- 世界系 `world = source + cam` 的尺度错了；
-- 跟踪器看到的目标速度被放大/缩小；
-- 前馈 `v * apply_s` 和 `lead` 都错；
-- 表现是「高增益震荡」或「怎么调都跟不上」，但根因不在控制律。
+- the scale of the world frame `world = source + cam` is wrong;
+- the target velocity seen by the tracker is amplified/reduced;
+- the feedforward `v * apply_s` and `lead` are both wrong;
+- the symptom is "oscillation at high gain" or "it never keeps up no matter how you tune", but the root cause is not the control law.
 
-### 3.2 定义
+### 3.2 Definition
 
-设：
+Let:
 
-- `N`：我们发送的 HID counts；
-- `P`：画面中一个静止特征移动的像素数（source 像素）；
-- `k = N / P`：每像素需要的 counts（counts-per-pixel）。
+- `N`: the HID counts we send;
+- `P`: the number of pixels a stationary feature moves on screen (source pixels);
+- `k = N / P`: counts needed per pixel (counts-per-pixel).
 
-`MotionPlanner.add` 发送 `gain * dx` counts。要让它等于 `k * dx`，必须：
+`MotionPlanner.add` sends `gain * dx` counts. For that to equal `k * dx`, we need:
 
 ```
 output.gain = k = N / P
 ```
 
-默认 `output.gain=1.0`（dataclass）；当前 `config.json` 的 `SINK_GAIN=3.0` 迁移后是 3.0。v1 的经验是「>1.5 易震荡」（交接文档 §6），但那是在没有世界系/延迟补偿的 v1 里；v2 仍建议从标定值出发，不要凭手感拉满。
+The default is `output.gain=1.0` (dataclass); the current `config.json`'s `SINK_GAIN=3.0` migrates to 3.0. The v1 experience is ">1.5 oscillates easily" (docs/MEASUREMENTS.md §6), but that was v1 without a world frame/latency compensation; v2 still recommends starting from the calibrated value and not cranking it up by feel.
 
-### 3.3 测量步骤
+### 3.3 Measurement steps
 
-1. 进入训练场，面对一面有清晰纹理/直角的墙，准星对准一个固定特征。
-2. 关闭瞄准（避免控制器插入位移），保持游戏内灵敏度不变。
-3. 发送一个已知 counts 的测试位移。可以用下面的一次性脚本（不写入仓库）：
+1. Enter the practice range, face a wall with clear texture/right angles, and put the crosshair on a fixed feature.
+2. Disable aiming (so the controller does not insert displacement) and keep in-game sensitivity unchanged.
+3. Send a test displacement with a known number of counts. The one-off script below (not committed to the repository) works:
 
 ```bash
 cd ~/dma
@@ -187,85 +198,85 @@ PYTHONPATH=src .venv/bin/python - <<'PY'
 import time, serial
 from dma.transport import protocol as P
 
-PORT = "/dev/cu.usbmodemREPLACE"   # 用 aim2 doctor 看到的端口
-N = 200                             # 发送 counts
+PORT = "/dev/cu.usbmodemREPLACE"   # port shown by aim2 doctor
+N = 200                             # counts to send
 with serial.Serial(PORT, 921600, timeout=0.01, write_timeout=0.05) as s:
     s.write(P.encode_move(N, 0, 1)); time.sleep(0.2)
-    s.write(P.encode_move(-N, 0, 2))  # 回到原位，便于重复
+    s.write(P.encode_move(-N, 0, 2))  # back to the origin, so you can repeat
     time.sleep(0.2)
 print("sent", N)
 PY
 ```
 
-> 如果固件还是 v1 协议，把 `P.encode_move` 换成 `P.legacy_move`；`output.protocol` 只影响 Engine 的发送，不影响这个脚本。
+> If the firmware still speaks the v1 protocol, replace `P.encode_move` with `P.legacy_move`; `output.protocol` only affects what the Engine sends, not this script.
 
-4. 用采集画面（或 `aim2 run --dry-run` 的预览）量出特征在 x 方向的位移 `P` 像素。重复 3 次取平均。
-5. 计算 `k = N / P`，写入：
+4. From the captured frames (or the `aim2 run --dry-run` preview), measure the feature's displacement in x, `P` pixels. Repeat 3 times and take the average.
+5. Compute `k = N / P` and write it:
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m dma.cli config set output.gain 1.00   # 例：k=1.0
+PYTHONPATH=src .venv/bin/python -m dma.cli config set output.gain 1.00   # example: k=1.0
 ```
 
-6. 复测：再发 `N=200`，位移应约为 200 px（±5%）。如果差得多，检查：
-   - 游戏内鼠标加速/平滑是否关闭；
-   - DPI 是否被驱动软件改过；
-   - 采集分辨率是否与游戏原生一致（不一致时 `P` 的像素尺度不是游戏像素）；
-   - 是否在游戏菜单/地图界面（灵敏度可能不同）。
+6. Re-measure: send `N=200` again, the displacement should be about 200 px (±5%). If it differs a lot, check:
+   - whether in-game mouse acceleration/smoothing is off;
+   - whether DPI was changed by driver software;
+   - whether the capture resolution matches the game's native one (if not, `P` is not in game pixels);
+   - whether you are in a game menu/map screen (sensitivity may differ).
 
-### 3.4 验收与常见错误
+### 3.4 Acceptance and common mistakes
 
-| 现象 | 含义 | 处理 |
+| Symptom | Meaning | Action |
 |---|---|---|
-| 发 200 counts 画面只动 100 px | `k=2`，当前 gain 太小 | `output.gain=2.0` |
-| 发 200 counts 画面动 400 px | `k=0.5`，当前 gain 太大 | `output.gain=0.5` |
-| 准星移动但画面不动 | 串口/固件/HID 没生效 | `aim2 doctor`、`device.rx_frames` |
-| 移动方向相反 | 坐标符号/游戏设置 | 检查协议 dx 符号与游戏 Y 轴；不要在控制器里翻符号 |
-| 标定后仍震荡 | 延迟估计/跟踪问题 | 先做 §4，再降 `kp_far` |
+| 200 counts move the screen only 100 px | `k=2`, the current gain is too small | `output.gain=2.0` |
+| 200 counts move the screen 400 px | `k=0.5`, the current gain is too large | `output.gain=0.5` |
+| The crosshair moves but the screen does not | serial/firmware/HID is not taking effect | `aim2 doctor`, `device.rx_frames` |
+| Movement goes the opposite direction | coordinate sign/game settings | check the protocol dx sign and the game Y axis; do not flip signs in the controller |
+| Still oscillating after calibration | latency estimation/tracking problem | do §4 first, then lower `kp_far` |
 
-标定完成后，**不要再改游戏内灵敏度/DPI**；改了就要重标 `output.gain`，并重跑延迟标定（世界系尺度变了）。
+After calibration, **do not change in-game sensitivity/DPI again**; if you do, you must recalibrate `output.gain` and rerun latency calibration (the world-frame scale changed).
 
 ---
 
-## 4. 延迟标定
+## 4. Latency calibration
 
-### 4.1 目标
+### 4.1 Goal
 
-让 `LatencyEstimator` 收敛到当前链路的真实 `loop_s`，并确认 `confidence` 足够高，再动增益。
+Get `LatencyEstimator` to converge to the real `loop_s` of the current link, and confirm `confidence` is high enough, before touching gain.
 
-### 4.2 流程（实机，推荐）
+### 4.2 Procedure (live hardware, recommended)
 
-1. 确认 `aim2 doctor --dry-run` 通过，模型能检出目标。
-2. 进入训练场，让目标（假人/敌人）持续横移；我们也保持瞄准开启，让控制器产生位移。
-3. 录制 60–90 秒：
+1. Confirm `aim2 doctor --dry-run` passes and the model can detect targets.
+2. Enter the practice range and make the target (dummy/enemy) strafe continuously; keep aiming on too, so the controller produces displacement.
+3. Record for 60–90 seconds:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m dma.cli run --record --duration 90 --aim --no-hotkeys --quiet
 ```
 
-4. 结束后 CLI 打印 `describe()`，其中：
+4. When it ends the CLI prints `describe()`, which includes:
 
 ```json
 "latency": {"loop_ms": ..., "frames": ..., "confidence": ..., "measure_ms": ..., "apply_ms": ..., "lead_ms": ...}
 ```
 
-5. 判定（`tuning/calibration.py::latency_from_estimator`）：
+5. Judgement (`tuning/calibration.py::latency_from_estimator`):
 
-| 条件 | 判定 |
+| Condition | Verdict |
 |---|---|
-| `confidence >= 0.35` 且 `samples >= 30` | 可信 |
-| `0.2 <= confidence < 0.35` | 勉强，继续采集；不要据此调大增益 |
-| `confidence < 0.2` | 不可信；`loop_s` 仍是先验/上次值 |
+| `confidence >= 0.35` and `samples >= 30` | trustworthy |
+| `0.2 <= confidence < 0.35` | marginal, keep collecting; do not raise gain based on it |
+| `confidence < 0.2` | untrustworthy; `loop_s` is still the prior/last value |
 
-6. 复核：`frames × 1000 / capture.fps ≈ loop_ms`。60 fps 下 `frames=1` → 约 16.7 ms；`frames=2` → 约 33.3 ms。
-7. 可选：把可信值写入先验，缩短下次收敛时间：
+6. Cross-check: `frames × 1000 / capture.fps ≈ loop_ms`. At 60 fps, `frames=1` → about 16.7 ms; `frames=2` → about 33.3 ms.
+7. Optional: write the trustworthy value into the prior to shorten the next convergence:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m dma.cli config set aim.latency_prior_s 0.017
 ```
 
-但**不要**关掉估计器（没有开关；把 `latency_min_conf` 调高只会让它更少更新）。先验只是起点，运行时会继续更新。
+But do **not** disable the estimator (there is no switch; raising `latency_min_conf` only makes it update less often). The prior is just a starting point; it keeps updating at runtime.
 
-### 4.3 流程（视频/离线）
+### 4.3 Procedure (video/offline)
 
 ```bash
 cd ~/dma
@@ -286,93 +297,93 @@ finally:
 PY
 ```
 
-要求视频里有模型能检出的目标，且目标在动。静止画面估不出延迟（见 §4.5）。
+The video must contain targets the model can detect, and the target must be moving. A static image cannot estimate latency (see §4.5).
 
-### 4.4 关于 `aim2 calibrate latency`
+### 4.4 About `aim2 calibrate latency`
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m dma.cli calibrate latency --seconds 8
 ```
 
-它内部用 `SyntheticSource`（`cli.py::cmd_calibrate`），合成方块通常不在模型训练分布里，实测会得到 `samples=0 / confidence=0 / loop_ms=33.0`。把它当「Engine + 估计器能跑」的冒烟测试，不要当标定结果。
+Internally it uses `SyntheticSource` (`cli.py::cmd_calibrate`); synthetic squares are usually outside the model's training distribution, so in practice you get `samples=0 / confidence=0 / loop_ms=33.0`. Treat it as a smoke test that "Engine + estimator runs", not as a calibration result.
 
-### 4.5 置信度低的典型原因
+### 4.5 Typical reasons for low confidence
 
-| 原因 | 现象 | 处理 |
+| Cause | Symptom | Action |
 |---|---|---|
-| 目标/准星都不动 | 误差平坦，所有 lag 的 cost 接近 | 让目标横移，自己也跟枪 |
-| 目标频繁丢失 | `on_detection` 样本不连续，`frames` 跳变 | 先修跟踪/选靶（`policy`/`tracker`），再做延迟 |
-| 检测抖动大 | 残差被噪声主导 | 提高 `tracker.meas_noise` 或降 `vision.conf` 误检；确认模型稳定 |
-| 采集帧率不稳 | `frame_dt` 中位数不可信 | 查 `capture.interval_ms` p95、游戏帧率、采集卡 |
-| 世界系尺度错 | 自己的位移被错误放大/缩小 | 先做 §3 增益标定 |
-| 延迟超过 `max_lag` | 估计器只能到 10 帧 | 60 fps 下 10 帧=167 ms；正常链路不应超过；查采集卡/显示 |
+| Target and crosshair both still | error is flat, the cost of all lags is close | make the target strafe, and track it yourself too |
+| Target frequently lost | `on_detection` samples are discontinuous, `frames` jumps | fix tracking/target selection first (`policy`/`tracker`), then do latency |
+| Large detection jitter | residual dominated by noise | raise `tracker.meas_noise` or lower `vision.conf` false detections; confirm the model is stable |
+| Unstable capture frame rate | `frame_dt` median untrustworthy | check `capture.interval_ms` p95, game frame rate, capture card |
+| Wrong world-frame scale | your own displacement is wrongly amplified/reduced | do the §3 gain calibration first |
+| Latency beyond `max_lag` | the estimator only goes up to 10 frames | at 60 fps 10 frames = 167 ms; a normal link should not exceed it; check capture card/display |
 
 ---
 
-## 5. 开火门限与头部标定的关系
+## 5. Fire gate and its relation to head calibration
 
-`FireController.update`（`control/fire.py`）当前判定：
+`FireController.update` (`control/fire.py`) currently decides:
 
 ```python
 inner = preview.box.shrink(min(0.45, max(0.0, cfg.inset)))
 inside = inner.contains(*preview.impact_xy)
 near   = preview.residual <= cfg.radius
-if not (inside or near):  # 两个条件满足一个即可
+if not (inside or near):  # either one condition is enough
     ...
 ```
 
-- `fire.inset` 默认 0.06：框内缩 6%，越靠边缘越保守。
-- `fire.radius` 默认 12 px：即使命中点不在内缩框内，只要残差 ≤12 px 也允许开火。
-- 这两个是「或」关系，不是「与」。如果瞄的是脖子（`head_ratio` 偏大），命中点可能在内缩框上缘之外但在 `radius` 内，仍能开火；如果两个都不满足，`fire.reason` 会是 `off-target`。
-- `fire.dwell_s=0.04`、`cooldown_s=0.12`、`tap_s=0.03` 决定「稳定多久/多快连发/按多久」；标定头部时先保持默认，不要用开火门限去补偿瞄准点偏差。
-- `fire.max_sigma=80 px`：Kalman 位置不确定度超过就不开火；目标刚出现/刚切换时常见 `uncertain`，属于正常。
+- `fire.inset` defaults to 0.06: the box shrinks by 6%, more conservative the closer to the edge.
+- `fire.radius` defaults to 12 px: even if the impact point is not inside the inset box, as long as the residual is ≤12 px fire is allowed.
+- These two are an **or**, not an **and**. If you aim at the neck (`head_ratio` too large), the impact point may be outside the upper edge of the inset box but inside `radius`, and fire still happens; if neither holds, `fire.reason` is `off-target`.
+- `fire.dwell_s=0.04`, `cooldown_s=0.12`, `tap_s=0.03` decide "how long it must stay stable / how fast it repeats / how long the key is held"; keep the defaults while calibrating the head, and do not use the fire gate to compensate for aim-point error.
+- `fire.max_sigma=80 px`: no fire once the Kalman position uncertainty exceeds it; `uncertain` right after a target appears/switches is normal.
 
 ---
 
-## 6. 验证清单
+## 6. Verification checklist
 
-按顺序执行；每项都要留记录（命令输出/截图/会话摘要）。
+Run in order; keep a record for every item (command output/screenshot/session summary).
 
-| # | 检查 | 命令/观察点 | 通过标准 |
+| # | Check | Command/observation | Pass criterion |
 |---|---|---|---|
-| 1 | 配置合法 | `aim2 config validate` | 输出「配置合法」；无 warnings 未处理 |
-| 2 | 模型可加载 | `aim2 doctor --dry-run` | `model ok=true`，`classes` 有 target |
-| 3 | 类别正确 | `aim2 models inspect ... --json` | `targets` 不含 teammate/ai；`heads` 符合预期 |
-| 4 | 串口可开 | `aim2 doctor`（非 dry-run） | `serial ok=true`，端口正确 |
-| 5 | 采集有帧 | `aim2 run --duration 10 --dry-run` | `health=ok`，`capture` 30–60+ fps（游戏中 60） |
-| 6 | 推理耗时 | 同上 / `perception.infer_ms` | p95 与交接文档 4–6 ms 同量级（320 模型） |
-| 7 | 增益标定 | §3 脚本 | 发 200 counts，画面移动 200±10 px |
-| 8 | 世界系跟踪 | `aim2 run --dry-run` + UI | 自己横移时目标框在世界系不跟着漂；`tracker.count` 稳定 |
-| 9 | 头点 | §2 | 静止/横移/远近都在头部 |
-| 10 | 延迟可信 | `aim2 run --record` 的 latency | `confidence>=0.35`、`samples>=30`、`frames` 稳定 |
-| 11 | 无震荡 | 实机 30 秒跟枪 | 不出现周期性来回过冲；`aim.saturated` 不持续增长 |
-| 12 | 开火合理 | `fire.reason` 分布 | 大部分 `fire`/`settling`；不出现 `uncertain` 长期占优 |
-| 13 | 链路健康 | `link.status()` / `device.*` | `errors=0`、`reconnects=0`、`crc_errors=0`、`queue_drops=0` |
-| 14 | 日志落盘 | `out/logs/aim.jsonl` | 有启动/健康/参数事件；无反复 error |
-| 15 | 回放可复现 | `aim2 replay SESSION --compare` | 两个控制器跑同一会话，输出行可比 |
+| 1 | Config valid | `aim2 config validate` | prints `config valid`; no unhandled warnings |
+| 2 | Model loadable | `aim2 doctor --dry-run` | `model ok=true`, `classes` has a target |
+| 3 | Classes correct | `aim2 models inspect ... --json` | `targets` contains no teammate/ai; `heads` as expected |
+| 4 | Serial port opens | `aim2 doctor` (non dry-run) | `serial ok=true`, correct port |
+| 5 | Capture has frames | `aim2 run --duration 10 --dry-run` | `health=ok`, `capture` 30–60+ fps (60 in game) |
+| 6 | Inference time | same as above / `perception.infer_ms` | p95 in the same order as docs/MEASUREMENTS.md 4–6 ms (320 model) |
+| 7 | Gain calibrated | §3 script | send 200 counts, the screen moves 200±10 px |
+| 8 | World-frame tracking | `aim2 run --dry-run` + UI | while you strafe the target box does not drift in the world frame; `tracker.count` stable |
+| 9 | Head point | §2 | on the head at rest/strafe/near and far |
+| 10 | Latency trustworthy | latency from `aim2 run --record` | `confidence>=0.35`, `samples>=30`, `frames` stable |
+| 11 | No oscillation | 30 seconds of live tracking | no periodic back-and-forth overshoot; `aim.saturated` does not keep growing |
+| 12 | Fire reasonable | `fire.reason` distribution | mostly `fire`/`settling`; `uncertain` does not dominate for long |
+| 13 | Link healthy | `link.status()` / `device.*` | `errors=0`, `reconnects=0`, `crc_errors=0`, `queue_drops=0` |
+| 14 | Logs on disk | `out/logs/aim.jsonl` | startup/health/parameter events present; no repeated errors |
+| 15 | Replay reproducible | `aim2 replay SESSION --compare` | two controllers on the same session produce comparable output lines |
 
 ---
 
-## 7. 什么时候必须重标
+## 7. When recalibration is mandatory
 
-| 变更 | 头点 | 增益 | 延迟 |
+| Change | Head point | Gain | Latency |
 |---|---|---|---|
-| 换模型 | 是（head 类/框定义变了） | 否 | 可能（推理耗时变） |
-| 换游戏分辨率/采集卡 | 可能（框尺度） | 是（像素尺度） | 是（采集卡延迟） |
-| 改游戏内灵敏度/DPI | 否 | **是** | 是（世界系尺度变） |
-| 改固件/HID 报告率 | 否 | 可能 | 是（应用延迟） |
-| 改显示模式（60↔120 Hz） | 否 | 否 | 是（帧龄/输入 tick） |
-| 换机器/换 USB 口 | 否 | 否 | 是（串口/驱动） |
+| Change model | yes (head class/box definition changed) | no | maybe (inference time changes) |
+| Change game resolution/capture card | maybe (box scale) | yes (pixel scale) | yes (capture card latency) |
+| Change in-game sensitivity/DPI | no | **yes** | yes (world-frame scale changes) |
+| Change firmware/HID report rate | no | maybe | yes (apply latency) |
+| Change display mode (60↔120 Hz) | no | no | yes (frame age/input tick) |
+| Change machine/USB port | no | no | yes (serial/driver) |
 
-每次重标前先备份当前配置：
+Back up the current configuration before every recalibration:
 
 ```bash
 cp configs/settings.json configs/settings.$(date +%Y%m%d_%H%M%S).json 2>/dev/null || true
 PYTHONPATH=src .venv/bin/python -m dma.cli config show > out/config_before_$(date +%Y%m%d_%H%M%S).txt
 ```
 
-（`configs/settings.json` 不存在时说明还在用 v1 `config.json` 迁移；先 `aim2 config migrate` 生成基线，再改。）
+(`configs/settings.json` not existing means you are still on the migrated v1 `config.json`; run `aim2 config migrate` to generate a baseline first, then change.)
 
 ---
 
-本文档对应 schema_version 2 与 src/dma 布局，改动代码请同步更新。
+This document corresponds to schema_version 2 and the src/dma layout; please update it when the code changes.

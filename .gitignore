@@ -1,17 +1,43 @@
-# 运行产物 / 大文件 / 私有内容，不进版本库
-.venv/
+# ---- Python ----
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# ---- 本地运行产物 ----
 out/
-models/
-videos/
-legacy/
-legacy_rdk_x5/
-dma_backup_v1.zip
-*.onnx
-*.mp4
+*.jsonl
+*.jsonl.gz
+*.log
 *.jpg
 *.png
+*.mp4
 *.csv
 *.bak*
 .DS_Store
+Thumbs.db
+
+# ---- 模型权重：git 里不放权重，示例模型作为 Release 附件 ----
+models/*.onnx
+models/*.onnx.data
+*.onnx
+!models/README.md
+
+# ---- 固件构建产物 ----
+firmware/**/.pio/
+firmware/**/*.bin
+firmware/**/*.elf
+firmware/**/*.map
+
+# ---- 本地归档 / 旧版本 / 视频 ----
+legacy/
+legacy_rdk_x5/
+videos/
+dma_backup_v1.zip
+
+# ---- 平台垃圾 ----
+.idea/
+.vscode/

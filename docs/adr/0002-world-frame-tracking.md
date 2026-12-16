@@ -1,63 +1,74 @@
-# ADR-0002：在世界坐标系跟踪目标，而不是屏幕坐标系
+<div align="right">
 
-- 状态：已接受（Accepted）
-- 日期：2026-11-21
-- 决策范围：`src/dma/core/clock.py`（DelayLine）、`src/dma/engine/runtime.py`、`src/dma/perception/tracker.py`、`src/dma/control/policy.py`
-- 相关：ADR-0001（预测控制）、[ARCHITECTURE §4](../ARCHITECTURE.md#4-坐标系)、[CALIBRATION §3](../CALIBRATION.md#3-灵敏度与增益标定)
+[简体中文](../zh-CN/adr/0002-world-frame-tracking.md) | **English**
+
+</div>
+
+# ADR-0002: Track targets in the world frame, not the screen frame
+
+> ⚠️ **For learning, research and engineering study only.**
+> Do not use this project in any competitive or ranked setting. Automated aiming
+> violates the terms of service of most online games and may lead to permanent bans.
+> You are solely responsible for how you use it.
+
+- Status: Accepted
+- Date: 2026-11-21
+- Decision scope: `src/dma/core/clock.py` (DelayLine), `src/dma/engine/runtime.py`, `src/dma/perception/tracker.py`, `src/dma/control/policy.py`
+- Related: ADR-0001 (predictive control), [ARCHITECTURE §4](../ARCHITECTURE.md#4-coordinate-frames), [CALIBRATION §3](../CALIBRATION.md#3-sensitivity-and-gain-calibration)
 
 ---
 
-## 1. 背景
+## 1. Background
 
-v1 在屏幕坐标里维护锁点：
+v1 maintained the lock point in screen coordinates:
 
 ```python
-# main_cli.py（v1）
-lock = (aim_x, aim_y)          # 屏幕像素
+# main_cli.py (v1)
+lock = (aim_x, aim_y)          # screen pixels
 ...
 dx, dy = ctrl.update(aim_x, aim_y, cx, cy, dt)
 ```
 
-屏幕误差 `e = p_screen - center` 的差分同时包含两部分：
+The difference of the screen error `e = p_screen - center` contains two parts at once:
 
 ```
 Δe = Δp_enemy - Δc_self
 ```
 
-- `Δp_enemy`：敌人自己的运动；
-- `Δc_self`：我们发出的鼠标位移造成的画面平移。
+- `Δp_enemy`: the enemy's own motion;
+- `Δc_self`: the screen translation caused by the mouse displacement we send.
 
-后果：
+Consequences:
 
-1. **速度估计被污染**。任何基于 `Δe` 的速度/前馈/D 项都会把自己的输出当成目标运动。高增益时形成正反馈（「越追越抖」），低增益时滞后。
-2. **延迟补偿没有基准**。要预测「命令生效时敌人在哪」，必须知道敌人相对世界怎么动；屏幕系里这个量随我们每一步变化。
-3. **身份不稳定**。目标框在屏幕上一跳，锁点就跳；v1 用 `SWITCH_JUMP` 清积分、`COAST_FRAMES` 续命，都是补丁。
-4. **回放不可复现**。只存屏幕框，换一个控制器就得到不同的自身运动，目标的表观轨迹也变了。
+1. **The velocity estimate is polluted**. Any velocity/feedforward/D term based on `Δe` treats our own output as target motion. At high gain this forms positive feedback ("the more it chases, the more it jitters"), at low gain it lags.
+2. **Latency compensation has no reference**. To predict "where the enemy will be when the command applies" you must know how the enemy moves relative to the world; in the screen frame that quantity changes with our every step.
+3. **Identity is unstable**. When the target box jumps on screen the lock point jumps; v1's `SWITCH_JUMP` to clear the integral and `COAST_FRAMES` to keep it alive are both patches.
+4. **Replay is not reproducible**. Only screen boxes are stored, so a different controller produces different self-motion, and the target's apparent trajectory changes too.
 
-v1 的「D=1 帧」「高增益弹簧」「跟枪滞后」都可以归因到同一个结构问题：**控制器没有区分「目标在动」和「我们在动」**。
+v1's "D=1 frame", "high-gain spring" and "tracking lag" can all be attributed to the same structural problem: **the controller does not distinguish "the target is moving" from "we are moving"**.
 
 ---
 
-## 2. 决策
+## 2. Decision
 
-### 2.1 定义
+### 2.1 Definition
 
 ```
-world  = source + cam_meas        （画面产生时刻的相机位置）
-screen = world  - cam_now         （当前看到的画面）
+world  = source + cam_meas        (camera position at the instant the frame was produced)
+screen = world  - cam_now         (the frame we see now)
 ```
 
-- `source`：采集帧像素坐标（`Detection.box`）。
-- `cam`：自瞄准开启以来我们累计发出的位移（屏幕像素，`Engine.cam`）。
-- `cam_meas`：`cam` 在**画面产生时刻**的采样值，来自 `DelayLine`。
-- `world`：目标在世界里的位置（增量世界系，原点=瞄准会话开始）。
-- `screen`：玩家看到的画面；准星恒在 `center=(w/2,h/2)`。
+- `source`: pixel coordinates in the captured frame (`Detection.box`).
+- `cam`: the displacement we have cumulatively sent since aiming was enabled (screen pixels, `Engine.cam`).
+- `cam_meas`: the value of `cam` sampled **at the instant the frame was produced**, taken from `DelayLine`.
+- `world`: target position in the world (incremental world frame, origin = start of the aiming session).
+- `screen`: the frame the player sees; the crosshair is always at `center=(w/2,h/2)`.
 
-`Track.box`、`Track.vx/vy` 全部是 **world** 坐标（`core/types.py::Track` docstring）；`TargetPolicy.select` 在 world 里选靶，再转成 screen 做 FOV/遮罩/误差。
+`Track.box`, `Track.vx/vy` are all in **world** coordinates (`core/types.py::Track` docstring); `TargetPolicy.select` selects targets in world and then converts to screen for FOV/masks/error.
 
-### 2.2 延迟线怎么取
+### 2.2 How the delay line is sampled
 
-`Engine.step` 每处理一个新检测帧：
+`Engine.step` does this for every newly processed detection frame:
 
 ```python
 measure_offset = aim.latency_split * latency.loop_s
@@ -66,130 +77,130 @@ world_dets = [d.box.translate(*cam_meas) for d in det.detections]
 tracks = tracker.update(world_dets, det.capture_ts)
 ```
 
-`DelayLine`（`core/clock.py`）：
+`DelayLine` (`core/clock.py`):
 
-- `push(now, cam_x, cam_y)`：控制线程在每次实际发出位移后调用；只在 `can_aim and target` 时 push。
-- `sample(ts)`：在历史缓冲区里二分查找 + 线性插值；`ts` 超出两端时钳位到端点；缓冲区 `maxlen=512`，240 Hz 下约 2.1 秒历史。
-- `span_s`：当前历史跨度，可用于诊断。
+- `push(now, cam_x, cam_y)`: the control thread calls it after every actual displacement; it pushes only when `can_aim and target`.
+- `sample(ts)`: binary search + linear interpolation in the history buffer; `ts` outside either end is clamped to the endpoint; the buffer is `maxlen=512`, about 2.1 seconds of history at 240 Hz.
+- `span_s`: the current history span, useful for diagnostics.
 
-**为什么采样在 `capture_ts - measure_offset`，而不是 `capture_ts`**：
+**Why sample at `capture_ts - measure_offset` instead of `capture_ts`**:
 
-- `capture_ts` 是 `grabber` 读到这一帧的时刻，不是这一帧内容真正产生的时刻；采集卡/驱动/显示还有延迟。
-- 画面内容对应的相机位置，比「读到帧」更早；`measure_offset` 是总延迟中「测量侧」的估计（默认 `0.5 × 33 ms = 16.5 ms`）。
-- 如果直接在 `capture_ts` 取样，我们会把「帧产生之后」的自身运动加回去，世界系里仍残留一部分自运动；表现是目标速度被低估/高估，前馈方向错。
+- `capture_ts` is when the `grabber` read this frame, not when this frame's content was actually produced; the capture card/driver/display add more latency.
+- The camera position corresponding to the frame content is earlier than "the frame was read"; `measure_offset` is the estimate of the "measurement side" share of the total latency (default `0.5 × 33 ms = 16.5 ms`).
+- If we sampled directly at `capture_ts`, we would add back our own motion from after the frame was produced, and part of the self-motion would still remain in the world frame; the symptom is target velocity underestimated/overestimated and feedforward in the wrong direction.
 
-`latency_split` 的作用是分配，不是总量：默认 0.5 是起点；如果采集卡延迟大、推理快，可以把 `split` 调大（更多算作画面陈旧）；如果命令生效慢（HID/游戏输入 tick），调小。总 `loop_s` 不变。
+`latency_split` allocates, it does not set the total: the default 0.5 is a starting point; if the capture card latency is large and inference is fast, raise `split` (more counted as stale frame); if command application is slow (HID/game input tick), lower it. The total `loop_s` stays the same.
 
-### 2.3 世界系的生命周期
+### 2.3 Lifecycle of the world frame
 
-| 事件 | `cam` | `cam_line` | `tracker` | 说明 |
+| Event | `cam` | `cam_line` | `tracker` | Note |
 |---|---|---|---|---|
-| 启动 | (0,0) | 空 | 空 | 原点 |
-| 瞄准开启 | 保持 | 保持 | 保持 | 继续累计 |
-| 瞄准关闭 | 重置 (0,0) | `reset()` | **不重置** | 控制器 reset；世界原点改变 |
-| 画面尺寸变化 | 保持 | `reset()` | **不重置** | 同时 `latency.reset()`；见 §4 风险 |
-| 目标丢失 | 不再累加 | 不再 push | coast 到 `max_age` | 世界系保留最后状态 |
-| 进程重启 | (0,0) | 空 | 空 | 不持久化 |
+| Startup | (0,0) | empty | empty | origin |
+| Aiming enabled | kept | kept | kept | keeps accumulating |
+| Aiming disabled | reset (0,0) | `reset()` | **not reset** | controller reset; world origin changes |
+| Frame size change | kept | `reset()` | **not reset** | also `latency.reset()`; see the risks in §4 |
+| Target lost | stops accumulating | stops pushing | coasts to `max_age` | the world frame keeps its last state |
+| Process restart | (0,0) | empty | empty | not persisted |
 
-**重要**：这是**增量世界系**，不是绝对地图。原点在最近一次「瞄准开启/关闭」或进程启动；玩家自己用手移动鼠标、后坐力、游戏镜头抖动都不在 `cam` 里，因此不会被补偿。它不是「地图坐标」，只是「把我们的命令从观测里扣掉」的参考系。
+**Important**: this is an **incremental world frame**, not an absolute map. The origin is at the most recent "aiming enabled/disabled" or process start; the player's own manual mouse movement, recoil and camera shake are not in `cam`, so they are not compensated. It is not "map coordinates", only the reference frame that "subtracts our commands from the observation".
 
 ---
 
-## 3. 为什么不用其他方案
+## 3. Why not other options
 
-| 方案 | 问题 |
+| Option | Problem |
 |---|---|
-| **屏幕系跟踪 + 减去命令速度** | 命令速度本身有延迟/量化；`Δe - u` 仍有相位误差，且需要知道 `u` 的生效时刻。等于把世界系的事后做一遍，但更容易不稳定 |
-| **图像自运动估计（相位相关/光流）** | 游戏镜头平移时背景整体移动，理论上可估；但低纹理墙面/天空会失败，计算量在 4 ms 控制预算里不划算，且仍需要延迟对齐。可作为未来冗余，不作为主路径 |
-| **IMU / 游戏 API / 驱动钩子** | 目标机器上不可用或不可依赖；跨平台成本高 |
-| **完整单应矩阵** | 固定 FOV、无 roll 的 FPS 相机，yaw/pitch 近似为平移；单应会引入更多参数和标定，收益不足 |
-| **背景特征点跟踪** | 视差、遮挡、动态物体干扰；实时性和鲁棒性都不如「已知命令位移」直接 |
+| **Screen-frame tracking + subtract command velocity** | the command velocity itself has latency/quantisation; `Δe - u` still has a phase error, and you need to know when `u` took effect. It is the world frame done after the fact, but more prone to instability |
+| **Image self-motion estimation (phase correlation/optical flow)** | when the game camera pans, the background moves as a whole and it is in principle estimable; but low-texture walls/sky fail, the computation is not worth it within the 4 ms control budget, and latency alignment is still needed. Possible future redundancy, not the main path |
+| **IMU / game API / driver hook** | unavailable or unreliable on the target machine; high cross-platform cost |
+| **Full homography** | for an FPS camera with fixed FOV and no roll, yaw/pitch are approximately translation; a homography adds more parameters and calibration for insufficient benefit |
+| **Background feature tracking** | parallax, occlusion, dynamic objects interfere; neither real-time behaviour nor robustness is as direct as "known command displacement" |
 
 ---
 
-## 4. 自运动补偿失败的后果
+## 4. Consequences of failed self-motion compensation
 
-这是本 ADR 最重要的部分：世界系不是免费的，以下任一条件破坏，跟踪器都会把「我们的运动」当成「敌人的运动」。
+This is the most important part of this ADR: the world frame is not free — break any of the following and the tracker treats "our movement" as "the enemy's movement".
 
-| 失败模式 | 机理 | 现象 | 检测/缓解 |
+| Failure mode | Mechanism | Symptom | Detection/mitigation |
 |---|---|---|---|
-| **输出增益未标定** | `MotionPlanner.add` 发 `gain*dx` counts；游戏把 counts 转成像素的比例不是 1 → `cam` 与真实画面位移尺度不一致 | 世界系速度被放大/缩小；前馈过冲或不足；高增益震荡、低增益拖尾 | 按 [CALIBRATION §3](../CALIBRATION.md#3-灵敏度与增益标定) 标定；`aim2 run --dry-run` 看横移时目标框是否漂 |
-| **`latency_split` 错** | `cam_meas` 采样时刻不对 → 世界系里残留 `Δc_self` | 目标速度出现「我们一甩它就加速」的假象；延迟辨识 `confidence` 低/`frames` 漂 | 先用默认 0.5；对比不同 `split` 下的 `aim.err_px`/`confidence`；不要把它当增益调 |
-| **`loop_s` 估计错** | `measure_offset` 与实际不符；`apply_s` 也错 | 外推/前馈方向偏；极限环 | 看 `confidence`；低于 0.2 时退回先验；先修采集/跟踪再估 |
-| **延迟线被 reset** | `cam_line` 空，`sample` 返回 (0,0)，但 `tracker` 里的 world track 还是旧原点 | 下一帧世界坐标跳变；策略可能换靶/coast；开火误判 | 分辨率变化/瞄准开关后给 2–3 帧稳定期；必要时重启进程 |
-| **瞄准关闭期间的世界漂移** | `cam` 重置为 0，但玩家手动移动了鼠标；重新开启后原点与旧 track 不一致 | 重新开启瞬间目标跳 | 关闭瞄准时同时清 tracker（当前代码未做，见 §5）或在 UI 上提示 |
-| **未建模的自身运动** | 玩家手动鼠标、后坐力、镜头抖动、游戏镜头平滑/加速 | 世界系里敌人出现额外运动；长时间跟踪累积漂移 | 这是残差，不是 bug；靠 `tracker.accel_noise`/`meas_noise` 和短 coast 限制影响 |
-| **采样超出历史** | `sample` 钳位到端点；控制线程长时间未 push（无目标/链路卡） | 世界系停更，目标位置冻结 | 看 `cam_line.span_s`；长时间无目标时不要 coast 太久 |
-| **帧尺寸变化** | `cam_line.reset()`/`latency.reset()`，但 `tracker` 保留旧 world track | 一次跳变，可能误锁 | 改分辨率后重启；至少等策略重新选靶 |
+| **Output gain not calibrated** | `MotionPlanner.add` sends `gain*dx` counts; the game converts counts to pixels at a ratio other than 1 → `cam` and real screen displacement have different scales | world-frame velocity amplified/reduced; feedforward overshoots or under-compensates; oscillation at high gain, trailing at low gain | calibrate per [CALIBRATION §3](../CALIBRATION.md#3-sensitivity-and-gain-calibration); watch whether the target box drifts while you strafe in `aim2 run --dry-run` |
+| **Wrong `latency_split`** | `cam_meas` sampled at the wrong instant → `Δc_self` remains in the world frame | target velocity shows a fake "it speeds up whenever we flick"; latency identification `confidence` low/`frames` drifting | start with the default 0.5; compare `aim.err_px`/`confidence` at different `split`; do not treat it as a gain |
+| **Wrong `loop_s` estimate** | `measure_offset` does not match reality; `apply_s` is wrong too | extrapolation/feedforward direction off; limit cycle | look at `confidence`; fall back to the prior below 0.2; fix capture/tracking before estimating |
+| **Delay line reset** | `cam_line` is empty, `sample` returns (0,0), but the world tracks in `tracker` still use the old origin | world coordinates jump on the next frame; the policy may switch targets/coast; false fire decisions | allow 2–3 frames of settling after a resolution change/aim toggle; restart the process if needed |
+| **World drift while aiming is off** | `cam` is reset to 0 but the player moved the mouse manually; after re-enabling, the origin no longer matches the old tracks | the target jumps at the instant of re-enabling | also clear the tracker when disabling aiming (the current code does not, see §5) or show a hint in the UI |
+| **Unmodelled self-motion** | manual mouse movement, recoil, camera shake, game camera smoothing/acceleration | the enemy shows extra motion in the world frame; drift accumulates over long tracking | this is residual, not a bug; limit the impact with `tracker.accel_noise`/`meas_noise` and a short coast |
+| **Sampling outside the history** | `sample` clamps to the endpoint; the control thread has not pushed for a long time (no target/link stuck) | the world frame stops updating, the target position freezes | look at `cam_line.span_s`; do not coast too long without a target |
+| **Frame size change** | `cam_line.reset()`/`latency.reset()`, but `tracker` keeps the old world tracks | one jump, possibly a wrong lock | restart after changing resolution; at least wait for the policy to re-select |
 
-### 4.1 为什么这些失败会「看起来像控制参数问题」
+### 4.1 Why these failures "look like control-parameter problems"
 
-- 世界系尺度错 → 速度估计错 → 前馈错 → 表现和「`kp_far` 太高」一样；
-- 采样时刻错 → 自运动漏进 tracker → 表现和「检测抖动大」一样；
-- 延迟线 reset → 目标跳 → 表现和「换靶迟滞不够」一样。
+- wrong world-frame scale → wrong velocity estimate → wrong feedforward → looks exactly like "`kp_far` too high";
+- wrong sampling instant → self-motion leaks into the tracker → looks exactly like "large detection jitter";
+- delay line reset → target jumps → looks exactly like "not enough switch hysteresis".
 
-所以排查顺序必须是：**先确认世界系/标定，再调控制参数**。这也是 [CALIBRATION](../CALIBRATION.md) 把增益标定放在延迟标定之前的原因。
+So the troubleshooting order must be: **confirm the world frame/calibration first, then tune control parameters**. This is also why [CALIBRATION](../CALIBRATION.md) puts gain calibration before latency calibration.
 
 ---
 
-## 5. 后果与遗留问题
+## 5. Consequences and open issues
 
-### 5.1 正面
+### 5.1 Benefits
 
-- 跟踪器速度/协方差只反映目标自身运动，前馈和开火预览才有意义。
-- `Track.tid` 身份稳定；策略的 `switch_margin` 是真正的「换人迟滞」，而不是「屏幕跳变补丁」。
-- 录制里存 `cam` 样本（`SessionRecorder.frame`），回放可以重建世界轨迹，换控制器不影响目标轨迹（`telemetry/replay.py`）。
-- 仿真台可以把「自身运动」和「目标运动」分开注入，回归才有意义。
+- the tracker's velocity/covariance reflect only the target's own motion, which is what makes feedforward and fire preview meaningful.
+- `Track.tid` identity is stable; the policy's `switch_margin` is genuine "switch hysteresis", not a "screen jump patch".
+- the recording stores `cam` samples (`SessionRecorder.frame`), so a replay can rebuild world trajectories, and changing the controller does not change the target trajectory (`telemetry/replay.py`).
+- the simulation harness can inject "self motion" and "target motion" separately, which is what makes regression meaningful.
 
-### 5.2 成本
+### 5.2 Costs
 
-- 必须标定 `output.gain`，否则世界系整体缩放。
-- 必须在线估 `loop_s`/`split`，否则采样时刻错。
-- 世界系是增量/局部的，不能跨瞄准会话复用；进程重启/分辨率变化会丢原点。
-- 录制文件比屏幕系多存一个 `cam` 字段；回放要按世界系重建（当前 `replay.py` 还有类别硬编码问题）。
+- `output.gain` must be calibrated, otherwise the whole world frame is scaled.
+- `loop_s`/`split` must be estimated online, otherwise the sampling instant is wrong.
+- the world frame is incremental/local and cannot be reused across aiming sessions; a process restart/resolution change loses the origin.
+- the recording file stores one extra `cam` field compared to the screen frame; replay has to rebuild in the world frame (the current `replay.py` still hardcodes the class name).
 
-### 5.3 当前代码的已知缺口
+### 5.3 Known gaps in the current code
 
-| 缺口 | 影响 | 位置 |
+| Gap | Impact | Location |
 |---|---|---|
-| `set_aim_enabled(False)` 重置 `cam`/`cam_line`，但不清 `tracker` | 重新开启时旧 world track 与新原点不一致，可能跳一下 | `Engine.set_aim_enabled` |
-| 帧尺寸变化只清 `cam_line`/`latency`，不清 `tracker` | 同上 | `Engine.step` 的尺寸变化分支 |
-| `SyntheticSource` 需要 `set_camera` 才能闭环 | 合成画面里如果不回传相机位置，目标会「永远加速逃逸」；`Engine.step` 已通过 `hasattr(source, "set_camera")` 调用 | `capture/sources.py::SyntheticSource.set_camera` |
-| 回放把类别名硬编码为 `body` | 无法复现 head 融合；世界轨迹本身仍可重建 | `telemetry/replay.py` |
-| 玩家手动鼠标/后坐力未建模 | 世界系残差；长时间跟踪会漂 | 设计边界，不是短期 bug |
+| `set_aim_enabled(False)` resets `cam`/`cam_line` but does not clear `tracker` | when re-enabled the old world tracks do not match the new origin, may jump once | `Engine.set_aim_enabled` |
+| A frame size change only clears `cam_line`/`latency`, not `tracker` | same as above | the size-change branch of `Engine.step` |
+| `SyntheticSource` needs `set_camera` to close the loop | without feeding the camera position back in synthetic frames the target "accelerates away forever"; `Engine.step` already calls it via `hasattr(source, "set_camera")` | `capture/sources.py::SyntheticSource.set_camera` |
+| Replay hardcodes the class name to `body` | head fusion cannot be reproduced; the world trajectory itself can still be rebuilt | `telemetry/replay.py` |
+| Manual player mouse/recoil not modelled | world-frame residual; long tracking drifts | a design boundary, not a short-term bug |
 
 ---
 
-## 6. 代码位置与验证
+## 6. Code locations and verification
 
-| 内容 | 位置 |
+| Content | Location |
 |---|---|
-| 世界系定义 | `core/types.py` 模块 docstring、`Track` docstring |
-| 延迟线 | `core/clock.py::DelayLine.push/sample/span_s` |
-| 采样与平移 | `engine/runtime.py::Engine.step`（`measure_offset`、`world_dets`） |
-| 屏幕系选靶 | `control/policy.py::TargetPolicy.select`（`sx = wx - cam_x`） |
-| 控制器误差 | `control/controller.py::PredictiveAim.step`（`ex = tx - cam_now - center`） |
-| 开火预览 | `engine/runtime.py::Engine.step`（`ImpactPreview`） |
-| 录制 | `telemetry/recorder.py::SessionRecorder.frame`（存 `cam` 样本） |
-| 回放 | `telemetry/replay.py::replay` |
-| 合成源自运动 | `capture/sources.py::SyntheticSource.set_camera` |
+| World-frame definition | `core/types.py` module docstring, `Track` docstring |
+| Delay line | `core/clock.py::DelayLine.push/sample/span_s` |
+| Sampling and translation | `engine/runtime.py::Engine.step` (`measure_offset`, `world_dets`) |
+| Screen-frame target selection | `control/policy.py::TargetPolicy.select` (`sx = wx - cam_x`) |
+| Controller error | `control/controller.py::PredictiveAim.step` (`ex = tx - cam_now - center`) |
+| Fire preview | `engine/runtime.py::Engine.step` (`ImpactPreview`) |
+| Recording | `telemetry/recorder.py::SessionRecorder.frame` (stores `cam` samples) |
+| Replay | `telemetry/replay.py::replay` |
+| Synthetic self-motion | `capture/sources.py::SyntheticSource.set_camera` |
 
-验证方法：
+Verification method:
 
-1. 实机 `aim2 run --dry-run`，自己左右横移，观察目标框在世界系是否稳定（UI 的 track 虚线框不应跟着你的移动整体漂移）。
-2. 录一段横移 + 跟枪，`aim2 replay --compare`：世界轨迹应与你当时的鼠标运动无关；两个控制器应跑在同一目标轨迹上。
-3. 改 `output.gain` ±10%，看 `aim.err_px`/`confidence` 是否显著变差——如果变差，说明世界系尺度对增益敏感，必须重标。
-4. 改 `latency_split` 0.3/0.5/0.7，看 `confidence` 和 `aim.err_px`；选置信度高且误差小的值，不要凭感觉。
-
----
-
-## 7. 何时重新评估
-
-- 如果未来能从驱动/游戏 API 拿到精确的「输入生效时刻」或相机姿态，可以把 `cam` 从「命令累计」升级为「实测相机位移」，世界系会更准。
-- 如果玩家手动鼠标占比很高（比如半自动武器点射时的手动修正），需要把物理鼠标输入也纳入 `cam`，否则世界系残差会变大。
-- 如果游戏镜头有非线性平滑/加速，纯平移模型会失效，需要考虑带速度/加速度状态的相机模型。
-- 如果采集分辨率/灵敏度在会话中变化，必须重置世界系与 tracker；当前只重置了延迟线。
+1. Live `aim2 run --dry-run`, strafe left and right yourself and watch whether the target box is stable in the world frame (the track dashed boxes in the UI should not drift as a whole with your movement).
+2. Record a strafe + tracking session, then `aim2 replay --compare`: the world trajectory should be independent of your mouse motion at the time; both controllers should run on the same target trajectory.
+3. Change `output.gain` by ±10% and see whether `aim.err_px`/`confidence` degrade significantly — if they do, the world-frame scale is sensitive to gain and must be recalibrated.
+4. Change `latency_split` to 0.3/0.5/0.7 and look at `confidence` and `aim.err_px`; pick the value with high confidence and low error, not by feel.
 
 ---
 
-本文档对应 schema_version 2 与 src/dma 布局，改动代码请同步更新。
+## 7. When to re-evaluate
+
+- If the exact "input apply instant" or camera pose becomes available from a driver/game API in the future, `cam` can be upgraded from "accumulated commands" to "measured camera displacement", and the world frame will be more accurate.
+- If the player's manual mouse movement takes a large share (for example manual correction when tapping with semi-automatic weapons), physical mouse input must be included in `cam`, otherwise the world-frame residual grows.
+- If the game camera has non-linear smoothing/acceleration the pure translation model fails, and a camera model with velocity/acceleration states is needed.
+- If the capture resolution/sensitivity changes during a session, the world frame and tracker must be reset; currently only the delay line is reset.
+
+---
+
+This document corresponds to schema_version 2 and the src/dma layout; please update it when the code changes.

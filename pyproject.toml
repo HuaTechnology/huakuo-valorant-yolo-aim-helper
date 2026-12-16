@@ -3,9 +3,9 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "dma-aim"
+name = "huakuo-valorant-yolo-aim-helper"
 version = "2.0.0"
-description = "实时视觉瞄准流水线：采集 → YOLO → 跟踪 → 预测控制 → HID"
+description = "实时视觉闭环瞄准流水线：采集卡 → ONNX 检测 → 卡尔曼跟踪 → 延迟补偿控制 → ESP32 HID"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -18,7 +18,11 @@ dependencies = [
 [project.optional-dependencies]
 ui = ["PySide6>=6.5"]
 hotkeys = ["pynput>=1.7"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.urls]
+Documentation = "https://github.com/HuaTechnology/huakuo-valorant-yolo-aim-helper/tree/main/docs"
+Issues = "https://github.com/HuaTechnology/huakuo-valorant-yolo-aim-helper/issues"
 
 [project.scripts]
 aim2 = "dma.cli:main"

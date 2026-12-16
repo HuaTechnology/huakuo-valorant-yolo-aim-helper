@@ -1,106 +1,192 @@
-# dma · 实时视觉瞄准流水线 v2
+<div align="right">
 
-> 采集卡 → Mac 推理 → 串口 → ESP32 USB HID。本文档描述 **v2（重写版）**。
-> v1 的历史说明保留在 [`docs/项目交接说明.md`](docs/项目交接说明.md)，仅作归档。
+[简体中文](README.zh-CN.md) | **English**
+
+</div>
+
+<div align="center">
+
+> ⚠️ **For learning, research and engineering study only.**
+> Do not use this project in any competitive or ranked setting. Automated aiming
+> violates the terms of service of most online games and may lead to permanent bans.
+> See [DISCLAIMER](DISCLAIMER.md).
+
+</div>
+
+# huakuo · Valorant YOLO Aim Helper
+
+> Turn "a target on screen" into a measurable, replayable, regressible real-time
+> control problem. Capture card → ONNX detection → Kalman tracking →
+> delay-compensated control → ESP32 USB HID.
+
+[![ci](https://github.com/HuaTechnology/huakuo-valorant-yolo-aim-helper/actions/workflows/ci.yml/badge.svg)](https://github.com/HuaTechnology/huakuo-valorant-yolo-aim-helper/actions/workflows/ci.yml)
+[![license: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![python](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](pyproject.toml)
 
 ```
-Windows(游戏) ──HDMI──▶ 采集卡 ──USB──▶ Mac            ──串口──▶ ESP32 ──USB HID──▶ Windows
-                                      采集线程 60–240Hz
-                                      推理线程 4–8ms/帧
-                                      控制线程 240Hz
-                                      链路线程 500–1000Hz
+┌──────────────┐  HDMI   ┌───────────────┐   USB    ┌──────────────────────────┐
+│ Game PC      │────────▶│ Capture card  │─────────▶│ Inference host (macOS)   │
+│              │         │  (UVC)        │          │ capture 60fps → detect → │
+└──────▲───────┘         └───────────────┘          │ track → control → UART   │
+       │ USB HID                                     └────────────┬─────────────┘
+       │                                                          │ UART 921600
+       │              ┌───────────────────────────────────────────▼──────────┐
+       └──────────────│ ESP32-S3: protocol frames → 1000 Hz HID + telemetry   │
+                      └──────────────────────────────────────────────────────┘
 ```
 
-v1 是能跑的单文件脚本：主循环里 `cap.read()` → YOLO → 手调 PID → 串口发 `±127` 分块。
-v2 把同一件事拆成可测量、可回放、可回归的流水线：**坐标系统一、延迟可辨识、控制律按速率归一化、
-每个阶段都有指标与看门狗、没有硬件也能跑测试**。
+**This is not a DMA hardware build.** It is purely visual: it reads HDMI frames and
+writes HID reports. The directory name `dma` in the original project was historical.
 
-## 快速开始
+The hard part of a visual aim loop is not detection — it is the *closed loop*: 60 fps
+sampling, ~30 ms latency, and an unknown count-to-pixel scale. A PID on the delayed
+error either oscillates or lags. This repo splits the loop into six testable layers:
+
+| Layer | Key idea |
+|---|---|
+| Config | Schema v2, a single field registry driving both validation and UI, migration, atomic writes, hot reload |
+| Capture | Dedicated thread keeping only the newest frame; reconnect; staleness watchdog |
+| Perception | Three output heads (end-to-end / YOLOv5 / YOLOv8) auto-detected; class allow-list; optional ROI; Kalman multi-object tracking (ID, world-frame velocity, covariance) |
+| Control | World frame + delay-sampled camera line; **online latency identification**; **velocity feed-forward + rate normalisation**; anti-windup; dead-band hysteresis; **sticky target lock with IoU relock**; **per-shot recoil-pattern aim offset** |
+| Output | Protocol v2 (CRC8 / sequence / device telemetry); rate-limited accumulator that **carries the remainder** so sub-pixel error converges |
+| Observability | JSONL logs, per-stage percentiles, session recording (gzip JSONL) + closed-loop replay, simulation bench, offline auto-tuning |
+
+## Quick start
 
 ```bash
-# 环境体检（模型类别、推理后端、串口、推理基准）
-./.venv/bin/python -m dma.cli doctor --probe
+git clone https://github.com/HuaTechnology/huakuo-valorant-yolo-aim-helper
+cd huakuo-valorant-yolo-aim-helper
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[ui,hotkeys]"
 
-# 无硬件演示：合成画面 + 真实跟踪/控制/开火全链路
-./.venv/bin/python -m dma.cli run --sim --aim --dry-run
-
-# 闭环仿真对比（v1 控制律 vs v2 控制律）
-./.venv/bin/python -m dma.cli sim --compare
-
-# 回归门禁（新控制律必须在每个场景都不差于 v1）
-./.venv/bin/python -m dma.cli bench
-
-# 真机
-./run_mac.sh v2            # 或 ./.venv/bin/python -m dma.cli run
-./run_mac.sh v2-gui        # PySide6 控制台（schema 驱动，参数热加载）
+python -m dma.cli doctor --dry-run           # environment check (no hardware needed)
+python -m dma.cli run --sim --aim --dry-run  # synthetic scene, full pipeline
+python -m dma.cli bench                      # closed-loop regression gate
+pytest -q                                    # 81 tests
 ```
 
-`make test`（77 个测试）、`make bench`、`make sim`、`make doctor` 等价于上面的命令。
+On real hardware:
 
-## 目录
+```bash
+# configs/settings.json in this repo is the tuned baseline (same content as settings.example.json)
+# download the 7-wa-v26s-320x.onnx release asset into models/ (see Models below)
+gh release download --repo HuaTechnology/huakuo-valorant-yolo-aim-helper --pattern '7-wa-v26s-320x.onnx' -D models
+python -m dma.cli doctor                     # classes / serial port / inference benchmark
+python -m dma.cli selftest --seconds 8       # 8-second closed-loop self test with a verdict
+python -m dma.cli run --aim                  # run (space = aim, F = fire)
+python -m dma.cli gui --aim                  # desktop console
+```
+
+## Models are not shipped
+
+Weights are **not** committed to git. The author's 320×320 end-to-end export is attached to
+the [latest release](https://github.com/HuaTechnology/huakuo-valorant-yolo-aim-helper/releases/latest) —
+drop it into `models/`. Any other model works too; the detector auto-detects all three heads:
+
+| Output tensor | Family | Decoding |
+|---|---|---|
+| `[1, N, 6]` | end-to-end export (NMS baked in) | `x1,y1,x2,y2,conf,cls` |
+| `[1, 25200, 5+nc]` | YOLOv5 | objectness × class + per-class NMS |
+| `[1, 4+nc, 2100]` or transposed | YOLOv8 | anchor-free, no objectness |
+
+Classes come from the model metadata `names`; `vision.target_classes` is the
+allow-list and `vision.ignore_classes` (e.g. `teammate`) can never become a target.
+
+## Calibration (three steps, all required)
+
+1. **Head point** — models with a `head` class are aimed automatically. Body-only
+   models aim at `box.y1 + head_ratio · box.h`; drag `policy.head_ratio` until the
+   red cross in the live preview sits on the head (typically 0.08–0.15).
+2. **Counts per pixel** — `aim2 calibrate gain` measures how many mouse counts move
+   the view by one screen pixel, then write it back to `output.gain`.
+3. **Latency** — run `aim2 selftest` and watch the HUD's measured latency and
+   confidence; keep the prior while confidence stays below 0.3.
+
+## Documentation
+
+Docs index: [`docs/`](docs/README.md) (English, canonical) · [`docs/zh-CN/`](docs/zh-CN/README.md) (中文).
+
+| File | Contents |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layers, thread model, four coordinate systems, one-tick sequence |
+| [`docs/LATENCY_BUDGET.md`](docs/LATENCY_BUDGET.md) | End-to-end latency budget, gain stability limit |
+| [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md) | Every measured number and hard constraint, with reproduction commands |
+| [`docs/CALIBRATION.md`](docs/CALIBRATION.md) | Head point / counts-per-pixel / latency |
+| [`docs/TUNING.md`](docs/TUNING.md) | What happens when each parameter goes up or down |
+| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Runtime, health states, troubleshooting table |
+| [`docs/adr/`](docs/adr) | Decision records: control law, world-frame tracking |
+| [`firmware/esp32_hid/`](firmware/esp32_hid/) | ESP32-S3 firmware, wiring, flashing |
+
+## Layout
 
 ```
 src/dma/
-├── core/          配置(schema v2+迁移)、类型、指标、日志、时钟/延迟线
-├── capture/       采集源(采集卡/视频/合成) + 专用采集线程(重连、陈旧度)
-├── perception/    几何变换、三种输出头解码、NMS、ONNX 检测器、Kalman 跟踪
-├── control/       延迟辨识、目标选择、预测控制器、开火状态机
-├── transport/     协议 v2(CRC8/序号/设备遥测)、子帧规划器、串口链路
-├── engine/        多线程引擎 + 快照 + 健康/看门狗 + 热加载
-├── sim/           闭环仿真台（世界模型 + 指标 + 回归门禁 + 合成检测器）
-├── tuning/        离线自动调参、标定
-├── telemetry/     会话录制(gzip JSONL) 与闭环回放
-├── desktop/       PySide6 控制台（由配置注册表生成 UI）
-├── cli.py         aim2 统一入口
-└── (v1 模块)      aim.py / vision.py / predict.py / qt_gui.py … 保留可回滚
+├── core/          config / types / metrics / logging / clock & delay line
+├── capture/       sources (card / video / synthetic) + capture thread
+├── perception/    geometry / decoders / ONNX detector / Kalman tracker
+├── control/       latency ID / target policy / controller / fire / v1 baseline
+├── transport/     protocol v2 / sub-frame planner / serial link
+├── engine/        multi-threaded engine, snapshot, health watchdog
+├── sim/           closed-loop bench / synthetic detector
+├── tuning/        offline auto-tune / calibration
+├── telemetry/     session recording and replay
+├── desktop/       PySide6 console (UI generated from the config registry)
+└── cli.py         `aim2` entry point
 ```
 
-## 关键设计（详见 `docs/ARCHITECTURE.md`）
+## Hardware and wiring (four parts, four cables)
 
-| 问题 | v1 | v2 |
+| # | Part | Qty |
 |---|---|---|
-| 延迟补偿 | 手填「预判帧数」，多半关掉 | 闭环在线辨识 `Δe+u_{k-m}` 残差最小化，带置信度 |
-| 控制律 | 对**过期误差**做 PID | 速度前馈 + P/I，**按 apply 窗口归一化**，60/240Hz 同增益同行为 |
-| 坐标系 | 屏幕像素 | 世界坐标 + 延迟采样线（自运动精确扣除） |
-| 目标 | 每帧最近框 | Kalman 跟踪 ID、头部/身体融合、可见优先、丢失外推 |
-| 输出 | 队列 + 127 分块 | 报告率受限的累加器，**余数保留**（亚像素可收敛） |
-| 可观测 | 每 2 秒一张 jpg | 每阶段 P50/P95/P99、JSONL 日志、会话回放 |
-| 正确性 | 无 | 77 测试 + 仿真回归门禁 + 自动调参 |
+| 1 | HDMI capture card (UVC, 1280×720@60 MJPG) | 1 |
+| 2 | HDMI cable | 1 |
+| 3 | ESP32-S3 dev board (two ports: `USB` + `UART`) | 1 |
+| 4 | USB Type-C **data** cable | 2 |
 
-## 实测（`sim --compare`，33ms 链路延迟、2.5px 检测噪声、60fps 采集）
-
-| 场景 | 指标 | v1 控制律 | v2 控制律 |
-|---|---|---|---|
-| 中距横扫 | RMS 误差 | 22.5 px | **10.6 px** |
-| 中距横扫 | 命中窗口占比 | 53 % | **99 %** |
-| 远距横扫 | RMS / 命中 | 60.3 px / 34 % | **45.1 px / 96 %** |
-| 甩枪（500px 位移） | 恢复时间 | 0.16 s | **0.09 s** |
-| 抖动（近静止） | 输出抖动 | 3.8 px | **1.9 px** |
-| 露头（反复消失） | 首次捕获 | 0.27 s | **0.14 s** |
-
-推理（本机 CoreML）：`sjz320v8_kenny`（含 head/teammate）**p50 4.1ms / p95 7.9ms**。
-
-> 仿真不是游戏本体，结论只用于比较控制律与回归防退化；真机数字以 HUD 的
-> 「实测延迟 / 置信度 / 误差」为准。
-
-## 配置
-
-所有参数在 `configs/settings.json`（schema v2）。首次启动会自动从 v1 的 `config.json` 迁移，
-未知字段会给出警告而不是静默忽略。
-
-```bash
-python -m dma.cli config show            # 查看（带分组）
-python -m dma.cli config set aim.kp_far 0.8
-python -m dma.cli config validate
-python -m dma.cli autotune --write       # 用仿真台自动调参并写回
+```
+Windows ──HDMI──▶ capture card ──USB──▶ Mac        video: read-only
+Mac ──Type-C──▶ ESP32 `UART` port                  control: protocol frames @921600
+ESP32 `USB` port ──Type-C──▶ Windows                output: HID mouse only
 ```
 
-## 文档
+The two hosts have **no network or file path between them**; the only shared device is
+the ESP32 (UART in, HID out).
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 分层、线程、坐标、时序
-- [`docs/LATENCY_BUDGET.md`](docs/LATENCY_BUDGET.md) — 延迟分解与增益稳定边界
-- [`docs/CALIBRATION.md`](docs/CALIBRATION.md) — 头点/灵敏度/延迟标定
-- [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — 运维、健康状态、故障表、回滚
-- [`docs/TUNING.md`](docs/TUNING.md) — 参数语义与自动调参
-- [`docs/UPGRADE_REPORT.md`](docs/UPGRADE_REPORT.md) — v1→v2 升级清单与验证数据
-- [`firmware/esp32_hid/`](firmware/esp32_hid/) — ESP32 固件（1kHz 报告、CRC、deadman、遥测）
+- **Inference host**: anything that runs ONNX Runtime (validated on macOS + CoreML)
+- **Flashing**: the ESP32-S3 ROM download mode works over *both* ports, so flashing the
+  firmware needs **no cable swapping** (`pio run -t upload` on the Mac, or BOOT+RST on
+  Windows).
+
+Details, board settings, flashing and troubleshooting:
+[`firmware/esp32_hid/README.md`](firmware/esp32_hid/README.md).
+Note: the ESP32-S3 ROM download mode works over **both** its ports, so flashing does
+not require moving cables.
+
+## Known limits
+
+- The visual path carries ~2 frames of inherent latency; raising the frame rate is the
+  only qualitative win (see `docs/MEASUREMENTS.md` §1).
+- Body-only models have no head/teammate classes: head aim needs a ratio and team
+  modes suffer from teammates.
+- Latency identification has no observable signal when the target is static and the
+  controller sits inside its dead band; the prior is kept in that case.
+- The simulator is a model of the plant, not the game; it exists to compare control
+  laws and to prevent regressions.
+
+## Legal / responsible use
+
+This is an engineering implementation of a real-time vision + control system, intended
+for studying closed-loop computer vision, real-time systems, HID protocols and embedded
+development.
+
+- Use it only in environments you own or are authorised to use.
+- Most online games forbid third-party assistance; you are responsible for the
+  consequences of using this project.
+- The authors accept no liability for bans, data loss or legal consequences.
+
+If you only care about the control problem, `aim2 sim --compare` and
+`docs/MEASUREMENTS.md` need no game at all — that is the recommended entry point.
+
+## License
+
+[GPL-3.0](LICENSE). Third-party components and trademark notes: [NOTICE](NOTICE).

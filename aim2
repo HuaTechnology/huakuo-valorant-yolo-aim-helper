@@ -1,6 +1,6 @@
 #!/bin/bash
-# aim2 — v2 统一入口（无需手动设 PYTHONPATH）
-#   aim2                 = 打开桌面控制台并开启瞄准（等同 gui --aim）
+# aim2 — v2 统一入口（无需手动激活 venv / 设 PYTHONPATH）
+#   aim2                 = 终端 HUD + 开瞄准（等同 run --aim）
 #   aim2 run             = 纯终端 HUD 运行
 #   aim2 doctor          = 环境/模型/串口体检
 #   aim2 selftest        = 8 秒闭环自检，直接说明为什么不动/不开火
@@ -9,14 +9,16 @@
 #   aim2 link-test       = 与 ESP32 固件对话
 # 其它子命令: models sim bench autotune replay record calibrate version
 set -u
-cd "$HOME/dma" || exit 1
-export PYTHONPATH="$HOME/dma/src"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT" || exit 1
+export PYTHONPATH="$ROOT/src"
 export ORT_DISABLE_TELEMETRY=1
-PY="$HOME/dma/.venv/bin/python"
-[ -x "$PY" ] || { echo "!! 找不到 venv: $PY"; exit 1; }
+PY="${PYTHON:-$ROOT/.venv/bin/python}"
+if [ ! -x "$PY" ]; then
+  PY="$(command -v python3)"
+  [ -n "$PY" ] || { echo "!! 没找到 python3，请先创建 .venv"; exit 1; }
+fi
 if [ $# -eq 0 ]; then
-  # 无参数 = 与 GitHub 仓库的官方入口完全一致：终端 HUD + 开瞄准
-  # （README/run_mac.sh 的默认就是 run --aim，不是 gui）
   exec "$PY" -m dma.cli run --aim
 fi
 exec "$PY" -m dma.cli "$@"

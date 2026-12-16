@@ -137,7 +137,7 @@ class OnnxDetector:
             cand = (base / path).resolve()
             if cand.exists():
                 return cand
-        raise FileNotFoundError(f"模型不存在: {path}")
+        raise FileNotFoundError(f"模型不存在 (model not found): {path}")
 
     def _resolve_letterbox(self, mode: str) -> str:
         if mode in ("on", "letterbox"):

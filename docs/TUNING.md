@@ -1,125 +1,136 @@
-# 调参手册（TUNING）
+<div align="right">
 
-> 代码基线：`src/dma`，schema 2。默认值取自 `src/dma/core/config.py`；仿真对比数值引用 `docs/UPGRADE_REPORT.md` §3.1（闭环仿真，33 ms 链路延迟、2.5 px 检测噪声、60 fps 采集、240 Hz 控制），不是台架实测。
-> 调参顺序：**先标定（[CALIBRATION](CALIBRATION.md)）→ 再仿真 → 再回放 → 最后实机**。标定没做，调参只是在补偿错误的世界系/延迟。
+[简体中文](zh-CN/TUNING.md) | **English**
+
+</div>
+
+# Tuning Handbook (TUNING)
+
+> ⚠️ **For learning, research and engineering study only.**
+> Do not use this project in any competitive or ranked setting. Automated aiming
+> violates the terms of service of most online games and may lead to permanent bans.
+> You are solely responsible for how you use it.
+
+> Code baseline: `src/dma`, schema 2. Defaults come from `src/dma/core/config.py`; the simulation comparison numbers are quoted from `docs/MEASUREMENTS.md` §4 (closed-loop simulation, 33 ms link latency, 2.5 px detection noise, 60 fps capture, 240 Hz control), not bench measurements.
+> Tuning order: **calibrate first ([CALIBRATION](./CALIBRATION.md)) → then simulate → then replay → live hardware last**. Without calibration, tuning only compensates for a wrong world frame/latency.
 
 ---
 
-## 1. 三条硬规则
+## 1. Three hard rules
 
-1. **增益是按「命令生效窗口」归一化的**，不是「每 tick」。`u = scale*(kp*e + ki*I + ff) + kd*Δe`，`scale = dt/apply_s`。所以 60/120/240 Hz 下同一组 `kp` 行为一致；不要因为换了控制频率就重调 `kp`。
-2. **`kp` 的物理上限是 1**（死拍）。默认 `kp_near=0.50`、`kp_far=0.85` 已经接近；`kp_far` 不要再往上顶，除非延迟估计 `confidence ≥ 0.35` 且仿真/回放都通过。
-3. **一次只改一个参数**，改完留下 `config diff` 与 `bench`/`replay` 结果。v1 的 33 个滑块靠手感，v2 用数字说话。
+1. **Gain is normalised per "command apply window"**, not per tick. `u = scale*(kp*e + ki*I + ff) + kd*Δe`, `scale = dt/apply_s`. So the same `kp` behaves identically at 60/120/240 Hz; do not retune `kp` just because you changed the control rate.
+2. **The physical upper bound of `kp` is 1** (dead beat). The defaults `kp_near=0.50` and `kp_far=0.85` are already close; do not push `kp_far` any higher unless the latency estimate has `confidence ≥ 0.35` and both simulation and replay pass.
+3. **Change one parameter at a time**, and leave a `config diff` plus `bench`/`replay` results afterwards. v1's 33 sliders relied on feel; v2 uses numbers.
 
 ---
 
-## 2. 参数语义
+## 2. Parameter semantics
 
-### 2.1 `aim`（控制律）
+### 2.1 `aim` (control law)
 
-| 参数 | 默认 | 范围 | 语义 | 调大 | 调小 |
+| Parameter | Default | Range | Meaning | Increase | Decrease |
 |---|---|---|---|---|---|
-| `controller` | `predictive` | `predictive｜legacy` | 控制律选择 | `legacy` = v1 PD+I 适配器（仅 A/B/回滚） | — |
-| `kp_near` | 0.50 | 0–1.5 | 近距比例增益（误差 < `near_px`） | 贴脸更快，过大在目标附近抖/过冲 | 更稳，但近距收敛慢 |
-| `kp_far` | 0.85 | 0–1.5 | 远距比例增益（误差 > `far_px`） | 甩枪更快，>1 易极限环 | 甩枪变慢，抗延迟更强 |
-| `near_px` | 26 | 2–120 px | 近距带宽起点 | 更早进入低增益，稳但整体变慢 | 更晚进入低增益，贴脸更激进 |
-| `far_px` | 260 | 40–600 px | 远距带宽终点 | 高增益只作用于更大的误差，稳 | 高增益覆盖更多误差，快但抖 |
-| `ki` | 0.05 | 0–0.8 | 积分系数（消稳态误差） | 跟枪滞后减小，过大 windup/回弹 | 更保守，稳态误差靠 kp |
-| `kd` | 0.10 | 0–1.0 | 微分阻尼（逐 tick 差分） | 抑制过冲/抖动，过大会放大检测噪声 | 更跟手，但容易过冲 |
-| `integral_limit` | 60 | 0–300 px | 积分项上限 | 允许更大的稳态补偿，风险变大 | 更保守 |
-| `integral_gate` | 70 | 0–200 px | 误差小于此值才积分 | 更大范围积分，可能在大误差时 windup | 只在很近时积分，防甩枪回弹 |
-| `lead_gain` | 0.9 | 0–1.5 × | 速度前馈强度；1.0 = 完全补偿 `apply_s` 内的目标移动 | 跟枪更紧，过大在速度估计噪声上抖 | 更保守，滞后增加 |
-| `lead_max` | 70 | 0–250 px | 单次前馈限幅 | 允许更大预判，坏速度估计会放大 | 更稳，快速目标补偿不足 |
-| `latency_prior_s` | 0.033 | 0–0.20 s | 在线辨识收敛前的延迟先验 | 收敛前更保守（更多前视） | 收敛前更激进；0 等于不预判 |
-| `latency_split` | 0.5 | 0.2–0.8 | 总延迟中「画面陈旧」占比 | 更多外推，可能过冲 | 更多算作应用延迟，`apply_s` 变大、`scale` 变小 |
-| `latency_window` | 45 | 10–200 tick | 延迟辨识窗口 | 更平滑、更慢 | 更快、更抖 |
-| `latency_min_conf` | 0.2 | 0–1 | 低于此置信度不更新 `loop_s` | 更保守，收敛慢 | 更容易更新，可能被噪声带偏 |
-| `max_step` | 140 | 10–400 px | 单 tick 最大位移（再乘 `scale`） | 甩枪更快，饱和减少；过大过冲 | 更稳，大误差走不动 |
-| `max_accel` | 0（关） | 0–200 px/tick | 单 tick 输出变化上限（乘 `scale`） | 更平滑，甩枪变慢 | 0 = 关闭 |
-| `deadzone` | 1.5 | 0–20 px | 死区内半径 | 静止更稳，微调变钝 | 更跟手，可能抖 |
-| `deadzone_exit` | 5.0 | 0–40 px | 退出死区的半径（滞回） | 更不容易被小误差拉出死区，稳 | 更容易退出，可能抖进抖出 |
-| `output_ema` | 0.9 | 0–1 | 输出平滑系数；1=不平滑 | 更跟手，噪声更多 | 更平滑，群延迟增加（`(1-α)/α·dt`） |
-| `settle_px` | 7.0 | 1–40 px | **仅仿真**首次捕获判据 | 无实时效果 | 无实时效果 |
+| `controller` | `predictive` | `predictive｜legacy` | control law selection | `legacy` = v1 PD+I adapter (A/B/rollback only) | — |
+| `kp_near` | 0.50 | 0–1.5 | near-distance proportional gain (error < `near_px`) | faster at point blank, too large jitters/overshoots near the target | steadier, but slow to converge up close |
+| `kp_far` | 0.85 | 0–1.5 | far-distance proportional gain (error > `far_px`) | faster flicks, >1 easily limits-cycles | slower flicks, more latency tolerance |
+| `near_px` | 26 | 2–120 px | start of the near bandwidth | enters low gain earlier, stable but slower overall | enters low gain later, more aggressive at point blank |
+| `far_px` | 260 | 40–600 px | end of the far bandwidth | high gain applies only to larger errors, stable | high gain covers more errors, fast but jittery |
+| `ki` | 0.05 | 0–0.8 | integral coefficient (removes steady-state error) | less tracking lag, too large windup/rebound | more conservative, steady-state error left to kp |
+| `kd` | 0.10 | 0–1.0 | derivative damping (per-tick difference) | suppresses overshoot/jitter, too large amplifies detection noise | more responsive, but tends to overshoot |
+| `integral_limit` | 60 | 0–300 px | integral term ceiling | allows larger steady-state compensation, more risk | more conservative |
+| `integral_gate` | 70 | 0–200 px | integrate only when the error is below this | integrates over a wider range, may windup on large errors | integrates only very close, prevents flick rebound |
+| `lead_gain` | 0.9 | 0–1.5 × | velocity feedforward strength; 1.0 = fully compensate target motion within `apply_s` | tighter tracking, too large jitters on velocity-estimation noise | more conservative, more lag |
+| `lead_max` | 70 | 0–250 px | single-shot feedforward clamp | allows more prediction, a bad velocity estimate is amplified | steadier, fast targets under-compensated |
+| `latency_prior_s` | 0.033 | 0–0.20 s | latency prior before online identification converges | more conservative before convergence (more look-ahead) | more aggressive before convergence; 0 means no prediction |
+| `latency_split` | 0.5 | 0.2–0.8 | share of the total latency that is "stale frame" | more extrapolation, may overshoot | more counted as apply latency, `apply_s` grows, `scale` shrinks |
+| `latency_window` | 45 | 10–200 tick | latency identification window | smoother, slower | faster, jittery |
+| `latency_min_conf` | 0.2 | 0–1 | below this confidence `loop_s` is not updated | more conservative, slow to converge | updates more easily, may be biased by noise |
+| `max_step` | 140 | 10–400 px | maximum displacement per tick (then multiplied by `scale`) | faster flicks, fewer saturations; too large overshoots | steadier, large errors do not move |
+| `max_accel` | 0 (off) | 0–200 px/tick | output change limit per tick (multiplied by `scale`) | smoother, slower flicks | 0 = off |
+| `deadzone` | 1.5 | 0–20 px | inner radius of the dead band | steadier at rest, duller fine adjustment | more responsive, may jitter |
+| `deadzone_exit` | 5.0 | 0–40 px | radius to leave the dead band (hysteresis) | harder to be pulled out by small errors, stable | easier to leave, may jitter in and out |
+| `output_ema` | 0.9 | 0–1 | output smoothing coefficient; 1 = no smoothing | more responsive, more noise | smoother, adds group delay (`(1-α)/α·dt`) |
+| `settle_px` | 7.0 | 1–40 px | **simulation only**, first-capture criterion | no live effect | no live effect |
 
-### 2.2 `policy`（选靶）
+### 2.2 `policy` (target selection)
 
-| 参数 | 默认 | 范围 | 语义 | 调大 | 调小 |
+| Parameter | Default | Range | Meaning | Increase | Decrease |
 |---|---|---|---|---|---|
-| `fov_radius` | 550 | 80–1200 px | 候选目标的最大屏幕距离 | 能锁更远的目标，误锁/乱飘增加 | 只锁近处，稳定但视野窄 |
-| `lock_radius` | 160 | 20–500 px | 丢失后外推的漂移上限（`|v|·Δt` 超过即放弃 coast） | 更能容忍遮挡/快速移动，但可能追着幻影 | 更早放弃，稳但遮挡时容易丢 |
-| `switch_margin` | 55 | 0–300 px | 非当前目标的距离罚分（换靶迟滞） | 更粘当前目标，换人慢 | 更容易换靶，多目标摇摆 |
-| `coast_s` | 0.18 | 0–0.6 s | 目标丢失后的外推时长 | 短暂遮挡下更连续，长时间消失会多推 | 更快放弃，可能频繁重置 |
-| `head_bonus` | 28 | 0–120 px | 头部目标的距离奖励 | 更偏好头，可能舍近求远 | 更看重距离，头优先级下降 |
-| `top_mask` | 0.08 | 0–0.40 | 忽略画面顶部比例（HUD） | 过滤更多 HUD，可能漏高处目标 | 更少过滤 |
-| `bottom_mask` | 0.12 | 0–0.45 | 忽略画面底部比例（手/武器） | 过滤更多底部干扰 | 更少过滤 |
-| `head_ratio` | 0.11 | 0–0.40 | 无 head 类时，头部瞄准点在框内的比例 | 瞄点下移（脖子/胸），过高会打身体 | 瞄点上移（头顶/空气） |
-| `prefer_head` | true | bool | 是否给头部加分 | 关掉后只看距离 | — |
-| `min_hits` | 1 | 1–6 | 选靶所需最少命中帧 | 更保守，新目标出现慢 | 更快锁定，误检风险 |
+| `fov_radius` | 550 | 80–1200 px | maximum on-screen distance of a candidate target | can lock farther targets, more wrong locks/drifting | locks only nearby, stable but narrow |
+| `lock_radius` | 160 | 20–500 px | drift limit of extrapolation after loss (coast is abandoned once `\|v\|·Δt` exceeds it) | tolerates occlusion/fast movement better, but may chase a phantom | gives up earlier, stable but easily lost under occlusion |
+| `switch_margin` | 55 | 0–300 px | distance penalty for non-current targets (switch hysteresis) | sticks to the current target, slow to switch | switches more easily, wavers between targets |
+| `coast_s` | 0.18 | 0–0.6 s | extrapolation duration after the target is lost | more continuous through brief occlusion, over-extrapolates on long disappearances | gives up faster, may reset frequently |
+| `head_bonus` | 28 | 0–120 px | distance bonus for head targets | prefers the head more, may pick a far target over a near one | favours distance more, head priority drops |
+| `top_mask` | 0.08 | 0–0.40 | fraction of the top of the screen ignored (HUD) | filters more HUD, may miss high targets | filters less |
+| `bottom_mask` | 0.12 | 0–0.45 | fraction of the bottom of the screen ignored (hands/weapon) | filters more bottom clutter | filters less |
+| `head_ratio` | 0.11 | 0–0.40 | for models without a head class, the head aim point ratio inside the box | aim point moves down (neck/chest), too high hits the body | aim point moves up (top of head/air) |
+| `prefer_head` | true | bool | whether head targets get the bonus | when off, only distance matters | — |
+| `min_hits` | 1 | 1–6 | minimum hits required to select a target | more conservative, new targets appear slowly | locks faster, misdetection risk |
 
-### 2.3 `fire`（开火）
+### 2.3 `fire` (firing)
 
-| 参数 | 默认 | 范围 | 语义 | 调大 | 调小 |
+| Parameter | Default | Range | Meaning | Increase | Decrease |
 |---|---|---|---|---|---|
-| `mode` | `single` | `off｜single｜auto` | 开火模式 | `auto` 连发；`single` 每次锁定一枪 | `off` 完全不开火 |
-| `radius` | 12 | 0–60 px | 命中点距瞄准点的回退半径（与内缩框是**或**关系） | 更容易开火（可能早开） | 更严格 |
-| `inset` | 0.06 | 0–0.40 | 目标框内缩比例 | 更保守（要求更靠中心） | 更宽松（靠边缘也打） |
-| `dwell_s` | 0.04 | 0–0.30 s | 连续满足条件多久才开火 | 更稳，反应慢 | 更快，可能半路开火 |
-| `cooldown_s` | 0.12 | 0.02–0.60 s | 两次开火最小间隔 | 连发更慢 | 连发更快 |
-| `tap_s` | 0.03 | 0.005–0.15 s | 按键按住时长 | 更长按压（武器可能连发） | 更短点按 |
-| `max_sigma` | 80 | 1–300 px | Kalman 位置不确定度上限 | 更敢在不确定时开火 | 更保守，新目标出现时不开 |
+| `mode` | `single` | `off｜single｜auto` | firing mode | `auto` repeats; `single` fires one shot per lock | `off` never fires |
+| `radius` | 12 | 0–60 px | fallback radius from the impact point to the aim point (an **or** with the inset box) | fires more easily (may fire early) | stricter |
+| `inset` | 0.06 | 0–0.40 | inset ratio of the target box | more conservative (must be closer to the centre) | looser (edge hits count too) |
+| `dwell_s` | 0.04 | 0–0.30 s | how long the conditions must hold before firing | steadier, slower reaction | faster, may fire halfway |
+| `cooldown_s` | 0.12 | 0.02–0.60 s | minimum interval between two shots | slower repeat | faster repeat |
+| `tap_s` | 0.03 | 0.005–0.15 s | how long the key is held down | longer press (the weapon may repeat) | shorter tap |
+| `max_sigma` | 80 | 1–300 px | upper bound of Kalman position uncertainty | more willing to fire while uncertain | more conservative, no fire when a new target appears |
 
-`fire.reason` 的排查见 [OPERATIONS §6.4](OPERATIONS.md#64-开火)。
+For troubleshooting `fire.reason` see [OPERATIONS §6.4](./OPERATIONS.md#64-fire).
 
-### 2.4 `tracker`（Kalman 跟踪）
+### 2.4 `tracker` (Kalman tracking)
 
-| 参数 | 默认 | 范围 | 语义 | 调大 | 调小 |
+| Parameter | Default | Range | Meaning | Increase | Decrease |
 |---|---|---|---|---|---|
-| `enabled` | true | bool | 是否启用跟踪；关闭则每帧检测独立成 track | 关掉后无速度/协方差，控制器退化 | — |
-| `iou_thr` | 0.25 | 0.05–0.80 | 关联所需 IoU | 关联更严，身份容易断 | 关联更松，可能把两个人串成一个 |
-| `max_age` | 12 | 1–40 帧 | 丢失多少帧后删除 track | 更耐遮挡，可能保留幽灵 | 更快清理，重新捕获变慢 |
-| `accel_noise` | 3000 | 100–12000 px/s² | 机动能力 σa（过程噪声） | 跟得更快、速度估计更灵敏，也更抖 | 更平滑，快速变向滞后 |
-| `meas_noise` | 3.5 | 0.5–20 px | 检测位置噪声 σ | 更信模型、更平滑 | 更信检测、更跟手但抖 |
-| `size_noise` | 6.0 | 0.5–30 px | 框尺寸噪声 σ | 尺寸变化更平滑 | 尺寸更跟手 |
+| `enabled` | true | bool | whether tracking is enabled; when off every frame's detection becomes its own track | when off there is no velocity/covariance, the controller degrades | — |
+| `iou_thr` | 0.25 | 0.05–0.80 | IoU required for association | stricter association, identity breaks easily | looser association, may merge two people into one |
+| `max_age` | 12 | 1–40 frames | how many missed frames before a track is deleted | tolerates occlusion longer, may keep ghosts | cleans up faster, slower re-acquisition |
+| `accel_noise` | 3000 | 100–12000 px/s² | manoeuvre capability σa (process noise) | follows faster and estimates velocity more responsively, also jitters more | smoother, lags on fast direction changes |
+| `meas_noise` | 3.5 | 0.5–20 px | detection position noise σ | trusts the model more, smoother | trusts detections more, more responsive but jittery |
+| `size_noise` | 6.0 | 0.5–30 px | box size noise σ | smoother size changes | size follows more closely |
 
-### 2.5 `output` / `runtime` / `capture` / `vision`（运维相关）
+### 2.5 `output` / `runtime` / `capture` / `vision` (operations-related)
 
-| 参数 | 默认 | 语义 | 注意 |
+| Parameter | Default | Meaning | Note |
 |---|---|---|---|
-| `output.protocol` | `v2` | `v1｜v2` | 必须与固件匹配；`v1` 无遥测 |
-| `output.port` | `auto` | 串口路径 | 多设备时显式指定；改动需重启 |
-| `output.baud` | 921600 | 波特率 | 改动需重启 |
-| `output.report_hz` | 500 | HID 报告率 | 子帧平滑度；固件/设备实际值看 `device.report_hz` |
-| `output.gain` | 1.0 | 每像素命令对应的 HID counts 倍率 | **世界系尺度**；必须按 [CALIBRATION §3](CALIBRATION.md#3-灵敏度与增益标定) 标定 |
-| `output.max_per_report` | 127 | 单报告 int8 上限 | 受 HID 限制；planner 会拆分 |
-| `output.heartbeat_ms` | 100 | 心跳周期 | 太小增加串口负载 |
-| `output.write_timeout_s` | 0.02 | 写超时 | 太小易误判，太大卡链路 |
-| `output.dry_run` | false | 不写串口 | 联调用 |
-| `runtime.control_hz` | 240 | 控制线程频率 | 改动需重启 `run` 循环（`FixedRate` 在启动时创建） |
-| `runtime.watchdog_ms` | 400 | 采集陈旧阈值 | 太大故障发现慢，太小误报 |
-| `runtime.max_infer_age_s` | 0.12 s | 推理结果最大陈旧度 | 与推理 p95、采集 fps 匹配 |
-| `runtime.metrics_interval_s` | 1.0 | 指标缓存刷新 | 只影响 `Snapshot.metrics` 刷新 |
-| `runtime.log_level` / `log_dir` | INFO / `out/logs` | 日志 | CLI 当前 `log_dir=None`，见 [OPERATIONS §4](OPERATIONS.md#4-日志) |
-| `runtime.record` / `record_dir` | false / `out/telemetry` | 会话录制 | 仅 CLI `run --record`/`record` 读取 |
-| `capture.width/height` | 1280×720 | 采集分辨率 | 必须与游戏原生对齐；宽高偶数；改动需重启 |
-| `capture.fps` | 120 | 请求帧率 | 游戏锁 60 时实际 60；以 `capture.fps` 为准 |
-| `capture.fourcc` | MJPG | 采集格式 | MJPG 比 YUYV 多编解码延迟（交接文档 §5 第 10 条） |
-| `capture.buffer_size` | 1 | 驱动缓冲 | >1 增加延迟 |
-| `capture.warmup_s` | 2.0 | **当前未被 grabber 使用** | 启动预热由首帧等待决定 |
-| `vision.model` | `models/sjz320v8_kenny.onnx` | 模型路径 | 改动需重启；当前迁移配置可能仍是 7-wa |
-| `vision.conf` | 0.35 | 置信度阈值 | 改动需重启；漏检降、误检升 |
-| `vision.iou` | 0.45 | NMS IoU | 改动需重启；重复框降 |
-| `vision.max_det` | 32 | 最大检测数 | 多目标场景 |
-| `vision.letterbox` | auto | 预处理 | `yolov8` 必须 letterbox |
-| `vision.roi` / `roi_size` | off / 512 | ROI 裁剪 | 目标总在中心时用；ROI 会改变有效分辨率 |
-| `vision.target_classes` / `ignore_classes` | body/head/st/... / teammate/ai/crosshair | 类别白/黑名单 | 改动需重启；`teammate` 永远不要放 target |
+| `output.protocol` | `v2` | `v1｜v2` | must match the firmware; `v1` has no telemetry |
+| `output.port` | `auto` | serial port path | specify explicitly with multiple devices; changing it needs a restart |
+| `output.baud` | 921600 | baud rate | changing it needs a restart |
+| `output.report_hz` | 500 | HID report rate | sub-frame smoothness; the real firmware/device value is in `device.report_hz` |
+| `output.gain` | 1.0 | HID counts multiplier per pixel of command | **world-frame scale**; must be calibrated per [CALIBRATION §3](./CALIBRATION.md#3-sensitivity-and-gain-calibration) |
+| `output.max_per_report` | 127 | int8 limit per report | limited by HID; the planner splits reports |
+| `output.heartbeat_ms` | 100 | heartbeat period | too small increases serial load |
+| `output.write_timeout_s` | 0.02 | write timeout | too small causes false failures, too large stalls the link |
+| `output.dry_run` | false | do not write to serial | for integration testing |
+| `runtime.control_hz` | 240 | control thread frequency | changing it needs a restart of the `run` loop (`FixedRate` is created at startup) |
+| `runtime.watchdog_ms` | 400 | capture staleness threshold | too large discovers faults slowly, too small false-alarms |
+| `runtime.max_infer_age_s` | 0.12 s | maximum staleness of inference results | match it to inference p95 and capture fps |
+| `runtime.metrics_interval_s` | 1.0 | metric cache refresh | only affects `Snapshot.metrics` refresh |
+| `runtime.log_level` / `log_dir` | INFO / `out/logs` | logs | the CLI currently uses `log_dir=None`, see [OPERATIONS §4](./OPERATIONS.md#4-logs) |
+| `runtime.record` / `record_dir` | false / `out/telemetry` | session recording | only read by the CLI `run --record`/`record` |
+| `capture.width/height` | 1280×720 | capture resolution | must align with the game's native one; even width and height; changing it needs a restart |
+| `capture.fps` | 120 | requested frame rate | 60 in practice when the game is locked to 60; trust `capture.fps` |
+| `capture.fourcc` | MJPG | capture format | MJPG adds encode/decode latency over YUYV (docs/MEASUREMENTS.md) |
+| `capture.buffer_size` | 1 | driver buffer | >1 adds latency |
+| `capture.warmup_s` | 2.0 | **currently unused by the grabber** | startup warm-up is determined by waiting for the first frame |
+| `vision.model` | `models/model.onnx` | model path | changing it needs a restart; the output head (e2e/v5/v8) is auto-detected |
+| `vision.conf` | 0.35 | confidence threshold | changing it needs a restart; lower it for misses, raise it for false detections |
+| `vision.iou` | 0.45 | NMS IoU | changing it needs a restart; lower it for duplicated boxes |
+| `vision.max_det` | 32 | maximum number of detections | for multi-target scenes |
+| `vision.letterbox` | auto | preprocessing | `yolov8` must use letterbox |
+| `vision.roi` / `roi_size` | off / 512 | ROI cropping | use it when the target is always centred; ROI changes the effective resolution |
+| `vision.target_classes` / `ignore_classes` | body/head/st/... / teammate/ai/crosshair | class whitelist/blacklist | changing it needs a restart; never put `teammate` into target |
 
 ---
 
-## 3. 自动调参
+## 3. Automatic tuning
 
-### 3.1 目标函数
+### 3.1 Objective function
 
-`tuning/autotune.py::evaluate`：
+`tuning/autotune.py::evaluate`:
 
 ```
 cost_scenario = tracking_rms_px
@@ -129,22 +140,22 @@ cost_scenario = tracking_rms_px
 cost = mean(cost_scenario over scenarios)
 ```
 
-惩罚项（`_penalty`）：
+Penalties (`_penalty`):
 
-| 条件 | 惩罚 |
+| Condition | Penalty |
 |---|---|
-| `tracking_rms` 非有限 | 1e6（直接淘汰） |
+| `tracking_rms` not finite | 1e6 (eliminated immediately) |
 | `tracking_rms > 120 px` | +500 |
 | `jitter_px > 6.0` | +(jitter-6)*25 |
 | `on_target < 0.5` | +(0.5-on_target)*200 |
 
-`recovery_s` 非有限（没有大偏差事件）按 0 计；`min(...,0.6)` 封顶。
+A non-finite `recovery_s` (no large deviation event) counts as 0; `min(...,0.6)` caps it.
 
-### 3.2 搜索空间
+### 3.2 Search space
 
-`SearchSpace.values`（默认）：
+`SearchSpace.values` (default):
 
-| 字段 | 候选值 |
+| Field | Candidate values |
 |---|---|
 | `kp_near` | 0.28, 0.36, 0.42, 0.50, 0.58 |
 | `kp_far` | 0.50, 0.62, 0.75, 0.88, 1.00 |
@@ -153,144 +164,144 @@ cost = mean(cost_scenario over scenarios)
 | `lead_gain` | 0.70, 0.85, 1.00, 1.15 |
 | `deadzone` | 0.0, 1.0, 2.0, 3.0 |
 
-坐标下降，`passes=2`，只在 `cost < best_cost - 1e-6` 时接受。默认 6 个场景 × 约 30–50 次评估，本机数秒级。
+Coordinate descent, `passes=2`, a candidate is accepted only when `cost < best_cost - 1e-6`. By default 6 scenarios × about 30–50 evaluations, seconds on this machine.
 
-### 3.3 用法
+### 3.3 Usage
 
 ```bash
 cd ~/dma
 export PYTHONPATH=src
 
-# 看结果，不写盘
+# look at the result without writing to disk
 .venv/bin/python -m dma.cli autotune --passes 2 --json
 
-# 写回 aim 段（写到 --settings 或默认 configs/settings.json）
+# write back into the aim section (to --settings or the default configs/settings.json)
 .venv/bin/python -m dma.cli autotune --passes 2 --write
 ```
 
-输出：
+Output:
 
-| 字段 | 含义 |
+| Field | Meaning |
 |---|---|
-| `cost` / `baseline_cost` / `improvement` | 调参后/调参前/相对改善 |
-| `aim` | 完整的 `AimCfg`（不只是改动的字段） |
-| `history` | 每次候选的 `(field,value,cost)` |
-| `rows` | 每个场景的 `track_rms/jitter/on_target/recovery_s` |
+| `cost` / `baseline_cost` / `improvement` | after tuning / before tuning / relative improvement |
+| `aim` | the complete `AimCfg` (not just the changed fields) |
+| `history` | `(field,value,cost)` of every candidate |
+| `rows` | `track_rms/jitter/on_target/recovery_s` per scenario |
 
-注意事项：
+Notes:
 
-- 搜索空间上界 `kp_far=1.0` 就是稳定边界。自动调参**可能**推到 1.0；接受前必须跑 `bench` + `replay`，并在实机 `confidence≥0.35` 下复核。
-- 目标函数里有 `jitter` 和 `recovery`，所以它不会为了 RMS 把输出调成神经质；但仿真没有真实检测抖动谱，实机仍可能更抖。
-- `autotune` 只优化 `aim` 段；`policy/fire/tracker` 不在搜索空间内，改这些要手工 + 仿真。
-- `--write` 会保存完整配置（包括迁移后的 `output.gain` 等），不会只写 6 个字段；写前先备份。
-- `autotune` 的仿真用 `SimConfig()` 默认：240 Hz 控制、60 Hz 检测、33 ms 延迟、2.5 px 噪声、4% dropout、seed=11。改这些要在 Python 里传 `sim=`。
+- The search-space upper bound `kp_far=1.0` is exactly the stability boundary. Autotune **may** push it to 1.0; before accepting you must run `bench` + `replay` and re-check on live hardware with `confidence≥0.35`.
+- The objective includes `jitter` and `recovery`, so it will not turn the output neurotic for the sake of RMS; but the simulation has no real detection jitter spectrum, so live hardware may still be jitterier.
+- `autotune` only optimises the `aim` section; `policy/fire/tracker` are not in the search space, changing those is manual + simulation.
+- `--write` saves the complete configuration (including the migrated `output.gain` etc.), not just the 6 fields; back up before writing.
+- `autotune`'s simulation uses `SimConfig()` defaults: 240 Hz control, 60 Hz detection, 33 ms latency, 2.5 px noise, 4% dropout, seed=11. To change them, pass `sim=` in Python.
 
-### 3.4 参数不要一起动的组合
+### 3.4 Combinations not to change together
 
-| 组合 | 风险 |
+| Combination | Risk |
 |---|---|
-| `kp_far` ↑ + `max_step` ↑ | 饱和减少但过冲/极限环放大 |
-| `ki` ↑ + `integral_gate` ↑ | 大误差也积分，甩枪后回弹 |
-| `kd` ↑ + `meas_noise` ↓ | 微分放大检测噪声，静止抖 |
-| `lead_gain` ↑ + `tracker.accel_noise` ↑ | 速度估计更灵敏，前馈更容易过冲 |
-| `deadzone` ↑ + `output_ema` ↓ | 双重平滑，微调变钝、跟枪滞后 |
-| `switch_margin` ↑ + `fov_radius` ↑ | 锁死一个人，旁边的人打不到 |
-| `fire.inset` ↓ + `fire.radius` ↑ | 开火窗口过大，半路开枪 |
+| `kp_far` ↑ + `max_step` ↑ | fewer saturations but larger overshoot/limit cycles |
+| `ki` ↑ + `integral_gate` ↑ | integrates even on large errors, rebound after a flick |
+| `kd` ↑ + `meas_noise` ↓ | derivative amplifies detection noise, jitters at rest |
+| `lead_gain` ↑ + `tracker.accel_noise` ↑ | velocity estimate more responsive, feedforward overshoots more easily |
+| `deadzone` ↑ + `output_ema` ↓ | double smoothing, dull fine adjustment and tracking lag |
+| `switch_margin` ↑ + `fov_radius` ↑ | locks onto one person, cannot hit the next one |
+| `fire.inset` ↓ + `fire.radius` ↑ | fire window too wide, fires halfway |
 
 ---
 
-## 4. 不要直接手改的字段
+## 4. Fields you should not edit by hand
 
-### 4.1 规则
+### 4.1 Rules
 
-- 用 `aim2 config set <path> <value>`，不要手改 JSON：`set_fields` 会做类型转换、范围/枚举校验、原子保存；手改会绕过校验，下一次 `load` 才报错。
-- 改完用 `aim2 config diff --other 备份.json` 留下 diff；`Engine.apply` 会把每个字段的 old/new 写进日志。
-- 改 `vision.*`/`capture.*`/`output.port|baud`/`runtime.control_hz` 后**重启**；热加载只覆盖 tracker/policy/aim/fire/output 的运行时字段。
+- Use `aim2 config set <path> <value>` instead of editing JSON: `set_fields` does type conversion, range/enum validation and atomic saving; hand edits bypass validation and only fail at the next `load`.
+- After changing, keep a diff with `aim2 config diff --other backup.json`; `Engine.apply` writes the old/new of every field into the log.
+- After changing `vision.*`/`capture.*`/`output.port|baud`/`runtime.control_hz` you must **restart**; hot reload only covers the runtime fields of tracker/policy/aim/fire/output.
 
-### 4.2 当前无效或仅仿真字段
+### 4.2 Fields that are currently inert or simulation-only
 
-这些字段存在但当前代码没有消费点，不要用它们调手感：
+These fields exist but have no consumer in the current code; do not use them to tune feel:
 
-| 字段 | 现状 |
+| Field | Status |
 |---|---|
-| `aim.settle_px` | 仅 `sim/harness.py` 的首次捕获指标使用 |
-| `capture.warmup_s` | `FrameGrabber`/`CvSource` 不使用 |
+| `aim.settle_px` | only used by the first-capture metric in `sim/harness.py` |
+| `capture.warmup_s` | not used by `FrameGrabber`/`CvSource` |
 
-### 4.3 需要标定/重启才能改的字段
+### 4.3 Fields that need calibration/restart to change
 
-| 字段 | 原因 |
+| Field | Reason |
 |---|---|
-| `output.gain` | 世界系尺度；改了必须重标灵敏度，否则 tracker/前馈全错 |
-| `policy.head_ratio` | 依赖模型框定义/视角；换模型/分辨率要重标 |
-| `vision.model` / `vision.conf` / `vision.iou` / `vision.target_classes` | detector 在 `Engine.__init__` 时加载；`apply` 不重建 |
-| `capture.*` | 采集卡已按旧参数打开；`apply` 只提示重启 |
-| `output.port` / `output.baud` | 串口已打开；`apply` 只提示重启 |
-| `runtime.control_hz` | `FixedRate` 在 `Engine.run` 启动时创建；热加载不会换节拍 |
-| `runtime.log_level` / `log_dir` | `setup_logging` 只在进程启动时调用一次 |
-| `runtime.record` / `record_dir` | 只在 CLI 启动时决定是否创建 `SessionRecorder` |
+| `output.gain` | world-frame scale; if changed you must recalibrate sensitivity, otherwise tracker/feedforward are all wrong |
+| `policy.head_ratio` | depends on the model's box definition/viewpoint; changing model/resolution needs recalibration |
+| `vision.model` / `vision.conf` / `vision.iou` / `vision.target_classes` | the detector is loaded in `Engine.__init__`; `apply` does not rebuild it |
+| `capture.*` | the capture card is already open with the old parameters; `apply` only reports "restart needed" |
+| `output.port` / `output.baud` | the serial port is already open; `apply` only reports "restart needed" |
+| `runtime.control_hz` | `FixedRate` is created when `Engine.run` starts; hot reload does not change the cadence |
+| `runtime.log_level` / `log_dir` | `setup_logging` is called only once at process start |
+| `runtime.record` / `record_dir` | only decided at CLI startup whether to create a `SessionRecorder` |
 
-### 4.4 热加载的副作用
+### 4.4 Side effects of hot reload
 
-`Engine.apply` 用 `getattr(self.controller, "_kind", None)` 判断控制器是否变化，而控制器实际暴露的是 `kind`。结果是**任何**配置 diff 都会被判为「控制器变化」并重建控制器：
+`Engine.apply` uses `getattr(self.controller, "_kind", None)` to decide whether the controller changed, while the controller actually exposes `kind`. As a result **any** config diff is judged a "controller change" and rebuilds the controller:
 
-- `PredictiveAim.reset()` 清空积分、EMA、死区状态；
-- 正在跟枪时改一个无关参数，输出会短暂归零/重建；
-- 调参时尽量在目标消失/停火时改，或改完重启。
+- `PredictiveAim.reset()` clears the integral, EMA and dead-band state;
+- changing an unrelated parameter while tracking briefly zeroes/rebuilds the output;
+- when tuning, change parameters while the target is gone/fire is off, or restart after changing.
 
 ---
 
-## 5. 仿真回归验证
+## 5. Simulation regression verification
 
-### 5.1 场景
+### 5.1 Scenarios
 
-`sim/world.py::SCENARIOS`（确定性，纯时间函数）：
+`sim/world.py::SCENARIOS` (deterministic, pure functions of time):
 
-| 场景 | 时长 | 运动 | 主要考察 |
+| Scenario | Duration | Motion | Focus |
 |---|---|---|---|
-| `strafe_mid` | 6 s | 0.8 Hz 正弦，±120 px | 中距稳态跟踪 |
-| `strafe_far` | 7 s | 0.55 Hz 正弦，±190 px，偏移 360 px | 远距/预判误差 |
-| `jitter` | 5 s | 多频小幅抖动 | 噪声抑制 |
-| `dash` | 5 s | 3 次 60 ms/约 200–500 px 瞬移 | 过冲/恢复 |
-| `peek` | 6 s | 1.5 s 周期，0.85 s 可见 | coast/重捕获 |
-| `micro_drift` | 6 s | 6 px/s + 3 px/s 慢漂 | 稳态误差/积分 |
+| `strafe_mid` | 6 s | 0.8 Hz sine, ±120 px | steady-state mid-range tracking |
+| `strafe_far` | 7 s | 0.55 Hz sine, ±190 px, offset 360 px | far range/prediction error |
+| `jitter` | 5 s | multi-frequency small jitter | noise suppression |
+| `dash` | 5 s | 3 teleports of 60 ms/about 200–500 px | overshoot/recovery |
+| `peek` | 6 s | 1.5 s period, 0.85 s visible | coast/re-acquisition |
+| `micro_drift` | 6 s | 6 px/s + 3 px/s slow drift | steady-state error/integral |
 
-### 5.2 指标
+### 5.2 Metrics
 
-`sim/harness.py::SimMetrics`：
+`sim/harness.py::SimMetrics`:
 
-| 指标 | 定义 |
+| Metric | Definition |
 |---|---|
-| `rms_px` | 全可见 tick 的误差 RMS |
-| `p95_px` | 误差 95 分位 |
-| `track_rms` | 去掉前 1/3 后的 RMS（稳态） |
-| `first_acq_s` | 首次误差 ≤ `aim.settle_px` 的时间 |
-| `on_target` | 准星落在真实框内的可见 tick 比例 |
-| `recovery_s` | 从 >100 px 峰值回到 <10 px 的平均时间（`_recovery`） |
-| `jitter_px` | 后半段输出幅值的标准差 |
-| `hit_rate` | 仿真开火命中/开火次数 |
+| `rms_px` | error RMS over all visible ticks |
+| `p95_px` | 95th percentile of the error |
+| `track_rms` | RMS after dropping the first 1/3 (steady state) |
+| `first_acq_s` | time until the error first ≤ `aim.settle_px` |
+| `on_target` | fraction of visible ticks with the crosshair inside the true box |
+| `recovery_s` | average time from a >100 px peak back to <10 px (`_recovery`) |
+| `jitter_px` | standard deviation of the output magnitude in the second half |
+| `hit_rate` | simulated fire hits / fire count |
 
-### 5.3 回归门禁
+### 5.3 Regression gate
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m dma.cli bench
 ```
 
-`cli.py::cmd_bench`：
+`cli.py::cmd_bench`:
 
-- 对 6 个场景分别跑 `legacy`（v1 等价：60 Hz、无 tracker）与 `predictive`；
-- 门禁按端到端质量，不按稳态 dither：
-  - `new.rms_px > old.rms_px * 1.02`，或
-  - `new.on_target < old.on_target - 0.01`，或
-  - `new.jitter_px > old.jitter_px + 1.0`；
-- 有失败 → 打印 `failures` 并返回 2；全过 → 0。
+- runs `legacy` (v1 equivalent: 60 Hz, no tracker) and `predictive` on each of the 6 scenarios;
+- the gate is end-to-end quality, not steady-state dither:
+  - `new.rms_px > old.rms_px * 1.02`, or
+  - `new.on_target < old.on_target - 0.01`, or
+  - `new.jitter_px > old.jitter_px + 1.0`;
+- any failure → prints `failures` and returns 2; all pass → 0.
 
-这也是为什么报告里 `peek`/`jitter` 的 `track_rms` 退化却仍能通过门禁：门禁看的是含捕获瞬态的 RMS、命中窗口和抖动，而不是只看稳态 dither。`track_rms` 仍在 `sim`/`autotune` 里用于诊断。
+That is also why `peek`/`jitter` can degrade in `track_rms` and still pass the gate: the gate looks at RMS including capture transients, the hit window and jitter, not only steady-state dither. `track_rms` is still used for diagnostics in `sim`/`autotune`.
 
-注意 `cmd_bench` 调 `compare()` 时**不读 `--settings`，也不传 `aim_cfg`**，用的是 `AimCfg()` 默认值。它验证的是「控制律默认行为」而不是你的 profile；要验证 profile 用 `aim2 sim`（它读 `settings.aim`），或用 Python 调 `simulate(..., aim_cfg=load().aim)`。
+Note that when `cmd_bench` calls `compare()` it **neither reads `--settings` nor passes `aim_cfg`**, so it uses the `AimCfg()` defaults. It verifies "the default control-law behaviour", not your profile; to verify a profile use `aim2 sim` (which reads `settings.aim`), or call `simulate(..., aim_cfg=load().aim)` from Python.
 
-`docs/UPGRADE_REPORT.md` §3.1 的报告值（同一套仿真；当前代码 `bench` 输出会因配置/代码微调略有差异，以命令为准）：
+The reported values in `docs/MEASUREMENTS.md` §4 (same simulation; current `bench` output may differ slightly due to config/code tweaks, trust the command):
 
-| 场景 | 控制器 | rms_px | track_rms | on_target | recovery_s | jitter_px |
+| Scenario | Controller | rms_px | track_rms | on_target | recovery_s | jitter_px |
 |---|---|---|---|---|---|---|
 | `strafe_mid` | legacy | 22.48 | 21.58 | 0.53 | nan | 3.75 |
 | `strafe_mid` | predictive | 10.64 | 9.60 | 0.99 | nan | 1.88 |
@@ -305,81 +316,81 @@ PYTHONPATH=src .venv/bin/python -m dma.cli bench
 | `micro_drift` | legacy | 10.29 | 2.48 | 0.99 | nan | 1.22 |
 | `micro_drift` | predictive | 8.72 | 3.59 | 0.99 | nan | 0.74 |
 
-读法：
+How to read it:
 
-- 中距/远距/甩枪的 `on_target` 和 `recovery` 明显改善；
-- `peek` 的 `track_rms` 反而变大（2.05 → 8.50），来源是 `policy.coast_s=0.18 s` 的外推：真实遮挡有用，长时间消失会多推。要更保守可把 `coast_s` 降到 0 或 0.08，再看 `first_acq_s`。
-- `jitter` 的 `track_rms` 略大（3.07 → 4.68），但 `jitter_px` 更小；如果实机静止抖，优先调 `deadzone`/`output_ema`，不要只看这一项。
+- the `on_target` and `recovery` of mid range/long range/flicks improve markedly;
+- `peek`'s `track_rms` actually grows (2.05 → 8.50), coming from `policy.coast_s=0.18 s` extrapolation: useful for real occlusion, over-extrapolates on long disappearances. To be more conservative lower `coast_s` to 0 or 0.08 and check `first_acq_s`.
+- `jitter`'s `track_rms` is slightly larger (3.07 → 4.68) but `jitter_px` is smaller; if live hardware jitters at rest, tune `deadzone`/`output_ema` first and do not look at this one metric alone.
 
-### 5.4 回放
+### 5.4 Replay
 
 ```bash
-# 录制（真机/视频）
+# record (live hardware/video)
 PYTHONPATH=src .venv/bin/python -m dma.cli record --duration 60 --dry-run --no-hotkeys
 
-# 摘要
+# summary
 PYTHONPATH=src .venv/bin/python -m dma.cli replay out/telemetry/session_x.jsonl.gz --summary
 
-# 两控制器对比
+# compare two controllers
 PYTHONPATH=src .venv/bin/python -m dma.cli replay out/telemetry/session_x.jsonl.gz --compare
 ```
 
-限制（必须知道）：
+Limitations (must know):
 
-- `cmd_replay` 调用 `replay(session, kind)` 时**不传 `aim_cfg`**，所以用的是 `AimCfg()` 默认值，不是当前 `configs/settings.json`。要用当前配置，得用 Python 直接调 `telemetry.replay.replay(..., aim_cfg=load().aim)`。
-- `telemetry/replay.py` 把每条检测的 `cls_name` 硬编码为 `"body"`，无法复现 head 类融合；它适合比较控制律，不适合验证锁头。
-- 回放中心固定 `(640,360)`，只适用于 1280×720 会话；其他分辨率会偏。
+- when `cmd_replay` calls `replay(session, kind)` it **does not pass `aim_cfg`**, so it uses the `AimCfg()` defaults, not the current `configs/settings.json`. To use the current configuration, call `telemetry.replay.replay(..., aim_cfg=load().aim)` from Python.
+- `telemetry/replay.py` hardcodes the `cls_name` of every detection to `"body"`, so head-class fusion cannot be reproduced; it is good for comparing control laws, not for verifying head locking.
+- the replay centre is fixed at `(640,360)`, which only fits 1280×720 sessions; other resolutions will be off.
 
-### 5.5 推荐验证流程
+### 5.5 Recommended verification flow
 
-1. `aim2 config migrate` 生成基线，`cp configs/settings.json` 备份。
-2. `aim2 bench` 确认基线通过。
-3. 改一个参数（`config set`）。
-4. `aim2 bench`：不许比基线差；失败就回滚。
-5. `aim2 sim --compare` 看单场景细节。
-6. `aim2 replay SESSION --compare` 用真实轨迹复核（注意 §5.4 的默认 AimCfg 限制）。
-7. `aim2 run --dry-run` 实机干跑 20–30 秒，看 `aim.err_px`、`aim.saturated`、`fire.reason`。
-8. 实机开火前先关火，确认瞄准稳定；再开 `fire.mode=single`。
-9. 记下 `config diff` 与结果，写进变更记录。
+1. `aim2 config migrate` to generate a baseline, `cp configs/settings.json` to back up.
+2. `aim2 bench` to confirm the baseline passes.
+3. Change one parameter (`config set`).
+4. `aim2 bench`: must not be worse than the baseline; roll back on failure.
+5. `aim2 sim --compare` to look at single-scenario details.
+6. `aim2 replay SESSION --compare` to re-check against real trajectories (mind the default AimCfg limitation in §5.4).
+7. `aim2 run --dry-run` for 20–30 seconds on live hardware, watch `aim.err_px`, `aim.saturated`, `fire.reason`.
+8. Turn fire off first before firing on live hardware, confirm the aim is stable; then enable `fire.mode=single`.
+9. Note down the `config diff` and the results in the change log.
 
 ---
 
-## 6. 现象 → 参数速查
+## 6. Symptom → parameter quick reference
 
-| 现象 | 首选 | 次选 | 不要 |
+| Symptom | First choice | Second choice | Avoid |
 |---|---|---|---|
-| 甩枪慢 | `max_step` ↑、`kp_far` ↑ | `far_px` ↑ | 先加 `ki` |
-| 目标附近抖 | `kd` ↑、`deadzone` ↑ | `output_ema` ↓、`kp_near` ↓ | 加 `lead_gain` |
-| 跟枪滞后 | `lead_gain` ↑、`ki` ↑ | `integral_gate` ↑ | 盲目加 `kp_far` |
-| 甩枪回弹 | `max_step` ↓、`kp_far` ↓ | `lead_max` ↓、`integral_gate` ↓ | 加 `kd` 掩盖 |
-| 多目标摇摆 | `switch_margin` ↑、`fov_radius` ↓ | `coast_s` ↓、`tracker.iou_thr` ↑ | 同时降 `min_hits` |
-| 往队友拉 | 换 sjz 模型、确认 `ignore_classes` | `policy.min_hits` ↑ | 用 `head_ratio` 修 |
-| 打不到头 | 有 head 类就查融合/`head_bonus`；无 head 类重标 `head_ratio` | `fire.inset` ↓ | 把 `fire.radius` 拉大掩盖 |
-| 不开火 | 看 `fire.reason` | `fire.radius`/`inset`/`dwell` | 直接 `mode=auto` |
-| 静止时抖 | `deadzone`/`deadzone_exit` ↑、`output_ema` ↓ | `tracker.meas_noise` ↑ | 降 `max_step` 太多 |
-| 快速变向跟不上 | `tracker.accel_noise` ↑ | `kp_far` ↑（谨慎） | 只加 `lead_gain` |
-| 目标丢失后乱推 | `policy.coast_s` ↓ | `aim.lead_gain` ↓（coast 时已 ×0.4） | 关 tracker |
+| Flicks too slow | `max_step` ↑, `kp_far` ↑ | `far_px` ↑ | adding `ki` first |
+| Jitter near the target | `kd` ↑, `deadzone` ↑ | `output_ema` ↓, `kp_near` ↓ | raising `lead_gain` |
+| Tracking lag | `lead_gain` ↑, `ki` ↑ | `integral_gate` ↑ | blindly raising `kp_far` |
+| Flick rebound | `max_step` ↓, `kp_far` ↓ | `lead_max` ↓, `integral_gate` ↓ | raising `kd` to mask it |
+| Wavering between targets | `switch_margin` ↑, `fov_radius` ↓ | `coast_s` ↓, `tracker.iou_thr` ↑ | lowering `min_hits` at the same time |
+| Pulls toward teammates | switch to the sjz model, verify `ignore_classes` | `policy.min_hits` ↑ | fixing it with `head_ratio` |
+| Cannot hit the head | with a head class check fusion/`head_bonus`; without one recalibrate `head_ratio` | `fire.inset` ↓ | enlarging `fire.radius` to mask it |
+| No fire | check `fire.reason` | `fire.radius`/`inset`/`dwell` | going straight to `mode=auto` |
+| Jitters at rest | `deadzone`/`deadzone_exit` ↑, `output_ema` ↓ | `tracker.meas_noise` ↑ | lowering `max_step` too much |
+| Cannot follow fast direction changes | `tracker.accel_noise` ↑ | `kp_far` ↑ (carefully) | only raising `lead_gain` |
+| Over-extrapolates after losing the target | `policy.coast_s` ↓ | `aim.lead_gain` ↓ (already ×0.4 while coasting) | turning the tracker off |
 
 ---
 
-## 7. 变更记录模板
+## 7. Change log template
 
-每次调参留一段，放在 `out/` 或 PR 描述里：
+Leave one entry per tuning session, in `out/` or in the PR description:
 
 ```markdown
-### YYYY-MM-DD 变更标题
-- 配置：configs/settings.json（profile=...）
-- diff：
+### YYYY-MM-DD change title
+- Config: configs/settings.json (profile=...)
+- diff:
   - aim.kp_far: 0.85 -> 0.75
   - policy.coast_s: 0.18 -> 0.10
-- 原因/现象：
-- 验证：
-  - `aim2 bench`：通过（failures=[]）
-  - `aim2 replay SESSION --compare`：predictive track_rms ...（注意默认 AimCfg 限制）
-  - 实机 60s：latency loop_ms=..., confidence=..., aim.err_px p50/p95=..., fire.reason 分布=...
-- 回滚：cp configs/settings.bak.json configs/settings.json
+- Reason/symptom:
+- Verification:
+  - `aim2 bench`: pass (failures=[])
+  - `aim2 replay SESSION --compare`: predictive track_rms ... (note the default AimCfg limitation)
+  - 60s on live hardware: latency loop_ms=..., confidence=..., aim.err_px p50/p95=..., fire.reason distribution=...
+- Rollback: cp configs/settings.bak.json configs/settings.json
 ```
 
 ---
 
-本文档对应 schema_version 2 与 src/dma 布局，改动代码请同步更新。
+This document corresponds to schema_version 2 and the src/dma layout; please update it when the code changes.

@@ -1,131 +1,177 @@
-# ESP32 HID 桥固件（esp32_hid）
+<div align="right">
 
-串口二进制帧 → **原生 USB HID 鼠标**的桥固件。它只做一件事：把主机 `aim2` 送来的
-位移/按键帧，按 1000 Hz 拆成 HID 报告发给被控机器。所有瞄准逻辑、坐标换算、
-平滑/预测都在主机侧（`src/dma/`），本固件**不做任何决策**，只保证时序、无损、
-及故障时立刻松手。
+[简体中文](README.zh-CN.md) | **English**
+
+</div>
+
+# ESP32 HID Bridge Firmware (esp32_hid)
+
+> ⚠️ **For learning, research and engineering study only.**
+> Do not use this project in any competitive or ranked setting. See the
+> [disclaimer](../../DISCLAIMER.md).
+
+A bridge firmware that turns serial binary frames into a **native USB HID mouse**. It does
+exactly one thing: take the displacement/button frames that the host `aim2` sends, split them
+into HID reports at 1000 Hz, and send those to the target machine. All aiming logic,
+coordinate conversion, smoothing/prediction live on the host side
+([`src/dma/`](../../src/dma/)); this firmware **makes no decisions at all** — it only
+guarantees timing, losslessness, and immediate release on failure.
 
 ```
-macOS: aim2 ──USB CDC 921600──► ESP32-S3 ──USB HID──► 目标机器/游戏
-                (v2 二进制帧)               (鼠标报告 1000 Hz)
+macOS: aim2 ──USB CDC 921600──► ESP32-S3 ──USB HID──► target machine / game
+                (v2 binary frames)                   (mouse reports, 1000 Hz)
 ```
 
-一条 USB 线同时承载 **CDC 串口 + HID 鼠标**（TinyUSB 复合设备），所以主机看到的是
-`/dev/cu.usbmodem*`，被控端看到的是一个普通 USB 鼠标。
+One USB cable carries **both the CDC serial port and the HID mouse** (a TinyUSB composite
+device), so the host sees `/dev/cu.usbmodem*` while the controlled machine sees an ordinary
+USB mouse.
 
 ---
 
-## 1. 接线拓扑（先说清楚哪根线插哪台机器）
+## 1. Wiring topology (first, which cable goes into which machine)
 
-本项目是**双机拓扑**，ESP32 同时连两台电脑：
+### 1.0 Bill of materials (the whole system is just these four items)
 
-```
-                 ┌──────────── 原生 USB 口（丝印 USB）────────▶ Windows（游戏机）
-                 │                                            ↑ HID 鼠标注入
-   ESP32-S3 ─────┤
-                 └──────────── UART 口（丝印 UART，板载 CP2102/CH343）──▶ Mac（推理机）
-                                                              ↑ 协议帧 921600
-```
-
-| 口 | 丝印 | 对端 | 用途 | 主机侧设备名 |
-| --- | --- | --- | --- | --- |
-| 原生 USB | `USB` | **Windows** | 只做 HID 鼠标 | 设备管理器里 `USB 输入设备 / HID-compliant mouse` |
-| UART | `UART` | **Mac** | 只跑协议帧（v2，CRC8） | `/dev/cu.usbserial-*`、`/dev/cu.wchusbserial-*` |
-
-因此固件必须用 **`USB_MODE=0` + `CDC_ON_BOOT=0`**：`Serial` 落在 UART0(GPIO43/44)，
-也就是 UART 口；原生 USB 只承载 HID。默认 env `esp32-s3-uart-link` 就是这个配置。
-
-> 如果你的推理机与游戏机是同一台（单机拓扑），改用 env `esp32-s3-single-usb`
-> （`CDC_ON_BOOT=1`），此时串口和 HID 共用一个 USB 口，主机侧串口是 `/dev/cu.usbmodem*`。
-> 两种拓扑下 `SerialSink` 的自动发现都能命中。
-
-| 项 | 要求 |
-| --- | --- |
-| 主控 | ESP32-S3-DevKitC-1（推荐）；ESP32-S2 亦可（单核，报告任务与解析任务共核） |
-| 供电 | 原生 USB 供电即可；HID 类设备 100 mA 足够 |
-| 线材 | 必须带数据线；HID 那根不要过 Hub/KVM/延长线（会拉低轮询率、偶发掉线） |
-| 指示灯 | 无；状态全部走 STATUS 帧遥测 |
-
----
-
-## 2. 板级设置（**错了 HID 一定不工作**）
-
-Arduino IDE 2.x + `esp32` core **3.x**（Boards Manager 选 esp32 by Espressif 3.x）。
-
-| 选项 | 双机拓扑（本项目） | 单机拓扑 |
-| --- | --- | --- |
-| Board | `ESP32S3 Dev Module` | 同 |
-| **USB Mode** | **`USB-OTG (TinyUSB)`** | 同（唯一能让 `USBHIDMouse` 枚举的模式） |
-| **USB CDC On Boot** | **`Disabled`**（`Serial`→UART0） | `Enabled`（`Serial`→USB CDC） |
-| Flash Size / PSRAM / Partition | 按板子实际 / 不用 / 默认 | 同 |
-| Upload Speed | `921600`（不稳降到 `115200`） | 同 |
-| CPU Frequency | `240 MHz` | 同 |
-
-PlatformIO 对应 `env:esp32-s3-uart-link`（默认）/ `env:esp32-s3-single-usb`。
-
-### 为什么 `USB_MODE` 不能是 1
-
-`ARDUINO_USB_MODE=1` 是「硬件 USB-Serial/JTAG 外设」，此时 TinyUSB 不初始化，
-`USBHIDMouse` 类根本不会被编译进固件，HID 永远不枚举。板卡清单默认就会注入
-`-DARDUINO_USB_MODE=1`，所以 `platformio.ini` 里先用 `build_unflags` 摘掉，再显式给 `0`。
-`[env:esp32-s3-hwcdc-jtag]` 保留了这个字面组合，**仅作对照，不可用于运行**。
-
----
-
-## 3. 构建与烧录
-
-### 3.0 关键结论：烧录不需要把 UART 线从 Mac 上拔下来
-
-ESP32-S3 的 ROM 下载模式同时支持**两个物理口**：UART0 和原生 USB（USB-Serial/JTAG）。
-你现在是「UART→Mac、USB→Windows」，两条路都能烧，**都不用动线**：
-
-| 烧录方式 | 用哪个口 | 操作 | 适用 |
+| # | Item | Qty | Notes |
 | --- | --- | --- | --- |
-| **A. Windows 上烧（推荐，回答你的问题）** | 原生 USB（已在 Windows） | 板子进下载模式：按住 **BOOT** → 点一下 **RST** → 松开 BOOT；Windows 设备管理器出现 `USB JTAG/serial debug unit (COMx)`；用它烧 | Windows 上有 Arduino IDE / PlatformIO / esptool |
-| **B. Mac 上烧** | UART（已在 Mac） | `pio run -t upload`（默认 env）或 esptool 指向 `/dev/cu.usbserial-*`；S3 DevKit 的 UART 口带 DTR/RTS 自动复位，一般无需按 BOOT | Mac 上有工具链，或想一条命令烧完 |
+| 1 | HDMI capture card (UVC / MS2109 and the like) | 1 | Windows' HDMI output goes into it, and it plugs into the Mac's USB |
+| 2 | HDMI cable | 1 | Windows GPU/motherboard HDMI → capture card HDMI IN |
+| 3 | ESP32-S3 dev board (two USB ports: `USB` + `UART`) | 1 | Native USB emits HID; the onboard UART bridge receives the protocol |
+| 4 | USB Type-C data cable (not a charge-only cable) | **2** | One goes from the ESP32 `UART` port → Mac; one from the ESP32 `USB` port → Windows |
 
-- 方式 A 烧完按 **RST**（或 esptool `--after hard_reset`）→ 固件启动 → Windows 重新枚举 HID。
-  Mac 侧的 `/dev/cu.usbserial-*` 全程不受影响，因为 ROM 下载模式走的是原生 USB，不占 UART0。
-- 方式 A 的前提是**能进下载模式**：若 BOOT 键不好按，可短接 GPIO0 到 GND 再复位。
-- 若你坚持「COM 必须在 Windows」：那只是把 UART 线换到 Windows 上，用于 **B 方案**；
-  但烧完要把它插回 Mac，否则 Mac 侧的 `SerialSink` 找不到串口（`aim2 doctor` 会报
-  「未找到串口设备」）。**先试 A，通常不用换线。**
+The entire wiring is only these four connections, and any one of them being wrong shows up as
+"nothing moves":
+
+```
+Windows ──HDMI──▶ capture card ──USB──▶ Mac        (video direction)
+Mac ──Type-C──▶ ESP32 `UART` port                  (control direction: protocol frames at 921600)
+ESP32 `USB` port ──Type-C──▶ Windows               (output direction: HID mouse)
+```
+
+This project uses a **two-machine topology**: the ESP32 is connected to two computers at once:
+
+```
+                 ┌──────────── native USB port (silkscreen `USB`) ────────▶ Windows (gaming PC)
+                 │                                                        ↑ HID mouse injection
+   ESP32-S3 ─────┤
+                 └──────────── UART port (silkscreen `UART`, onboard CP2102/CH343) ──▶ Mac (inference machine)
+                                                                          ↑ protocol frames at 921600
+```
+
+| Port | Silkscreen | Peer | Purpose | Host-side device name |
+| --- | --- | --- | --- | --- |
+| Native USB | `USB` | **Windows** | HID mouse only | `USB input device / HID-compliant mouse` in Device Manager |
+| UART | `UART` | **Mac** | Protocol frames only (v2, CRC8) | `/dev/cu.usbserial-*`, `/dev/cu.wchusbserial-*` |
+
+The firmware must therefore use **`USB_MODE=0` + `CDC_ON_BOOT=0`**: `Serial` lands on
+UART0(GPIO43/44), that is, the UART port; the native USB carries HID only. The default env
+`esp32-s3-uart-link` is exactly this configuration.
+
+> If your inference machine and gaming PC are the same box (single-machine topology), switch to
+> env `esp32-s3-single-usb` (`CDC_ON_BOOT=1`); the serial port and HID then share one USB port,
+> and the host-side serial device is `/dev/cu.usbmodem*`. Under either topology the automatic
+> discovery in `SerialSink` finds the device.
+
+| Item | Requirement |
+| --- | --- |
+| MCU | ESP32-S3-DevKitC-1 (recommended); ESP32-S2 also works (single core, the report task and the parse task share a core) |
+| Power | Native USB power is enough; 100 mA is plenty for a HID-class device |
+| Cables | Must be data cables; do not run the HID cable through a Hub/KVM/extension cable (it lowers the polling rate and causes occasional dropouts) |
+| Indicator LED | None; all status goes through STATUS frame telemetry |
+
+---
+
+## 2. Board settings (**get this wrong and HID will never work**)
+
+Arduino IDE 2.x + `esp32` core **3.x** (in Boards Manager pick esp32 by Espressif 3.x).
+
+| Option | Two-machine topology (this project) | Single-machine topology |
+| --- | --- | --- |
+| Board | `ESP32S3 Dev Module` | Same |
+| **USB Mode** | **`USB-OTG (TinyUSB)`** | Same (the only mode in which `USBHIDMouse` enumerates) |
+| **USB CDC On Boot** | **`Disabled`** (`Serial`→UART0) | `Enabled` (`Serial`→USB CDC) |
+| Flash Size / PSRAM / Partition | Whatever the board actually has / unused / default | Same |
+| Upload Speed | `921600` (drop to `115200` if unstable) | Same |
+| CPU Frequency | `240 MHz` | Same |
+
+The PlatformIO equivalents are `env:esp32-s3-uart-link` (default) / `env:esp32-s3-single-usb`.
+
+### Why `USB_MODE` must not be 1
+
+`ARDUINO_USB_MODE=1` selects the "hardware USB-Serial/JTAG peripheral": TinyUSB is never
+initialised, the `USBHIDMouse` class is not compiled into the firmware at all, and HID never
+enumerates. The board manifest injects `-DARDUINO_USB_MODE=1` by default, so `platformio.ini`
+strips it with `build_unflags` first and then sets it explicitly to `0`.
+`[env:esp32-s3-hwcdc-jtag]` keeps that literal combination, **for comparison only — it must not
+be used to run**.
+
+---
+
+## 3. Build and flashing
+
+### 3.0 Key finding: flashing does not require unplugging the UART cable from the Mac
+
+The ESP32-S3 ROM download mode supports **both physical ports**: UART0 and the native USB
+(USB-Serial/JTAG). You are currently wired as "UART→Mac, USB→Windows", so either path can
+flash, **without touching a cable**:
+
+| Flashing method | Which port | Procedure | When it fits |
+| --- | --- | --- | --- |
+| **A. Flash from Windows (recommended, this answers your question)** | Native USB (already on Windows) | Put the board into download mode: hold **BOOT** → tap **RST** → release BOOT; Windows Device Manager shows `USB JTAG/serial debug unit (COMx)`; flash through it | You have Arduino IDE / PlatformIO / esptool on Windows |
+| **B. Flash from the Mac** | UART (already on the Mac) | `pio run -t upload` (default env) or esptool pointed at `/dev/cu.usbserial-*`; the S3 DevKit's UART port has DTR/RTS auto-reset, so you normally need no BOOT press | You have the toolchain on the Mac, or you want to flash with a single command |
+
+- After flashing with method A, press **RST** (or use esptool `--after hard_reset`) → the
+  firmware boots → Windows re-enumerates the HID device. The Mac-side `/dev/cu.usbserial-*` is
+  unaffected the whole time, because ROM download mode runs over the native USB and does not
+  occupy UART0.
+- Method A presupposes that you **can enter download mode**: if the BOOT button is awkward to
+  press, short GPIO0 to GND and then reset.
+- If you insist that "COM must be on Windows": that only means moving the UART cable over to
+  Windows and using it for **method B**; but afterwards you must plug it back into the Mac,
+  otherwise `SerialSink` on the Mac side finds no serial port (`aim2 doctor` reports
+  "no serial device found"). **Try A first; you normally do not need to move a cable.**
 
 ### 3.1 PlatformIO
 
 ```bash
 cd firmware/esp32_hid
-pio run                       # 双机拓扑（默认 env，协议走 UART0）
-pio run -t upload             # 烧录（UART 口在 Mac 上时走这里；换到 Windows 则用 A 方案）
-pio run -e esp32-s3-single-usb -t upload   # 单机拓扑
-pio device monitor -b 921600  # 双机拓扑下 monitor 看的是 UART 口
+pio run                       # two-machine topology (default env, protocol over UART0)
+pio run -t upload             # flash (use this when the UART port is on the Mac; if it is moved to Windows, use method A)
+pio run -e esp32-s3-single-usb -t upload   # single-machine topology
+pio device monitor -b 921600  # under the two-machine topology, monitor watches the UART port
 ```
 
 ### 3.2 Arduino IDE
 
-1. 打开 `firmware/esp32_hid/esp32_hid.ino`（同目录缺其它文件提示可忽略）；
-2. Tools 按第 2 节设置（双机拓扑：`USB-OTG (TinyUSB)` + `CDC On Boot: Disabled`）；
-3. 端口选 **UART 口**（`/dev/cu.usbserial-*`，Mac 上烧）或 **原生 USB 的下载模式 COM**
-   （Windows 上烧，先 BOOT+RST）；Upload；
-4. 失败时先确认是否真的进了下载模式（Windows 看 COM 号是否变化，Mac 看 `ls /dev/cu.*`）。
+1. Open `firmware/esp32_hid/esp32_hid.ino` (a warning about missing files in the same directory
+   can be ignored);
+2. In Tools, set the options from section 2 (two-machine topology: `USB-OTG (TinyUSB)` +
+   `CDC On Boot: Disabled`);
+3. Pick the **UART port** (`/dev/cu.usbserial-*`, when flashing from the Mac) or the **native USB
+   download-mode COM** (when flashing from Windows, BOOT+RST first); then Upload;
+4. If it fails, first confirm that you really entered download mode (on Windows, watch whether
+   the COM number changes; on the Mac, check `ls /dev/cu.*`).
 
-烧录完成后的自检：
+Self-check after flashing:
 
-- Windows：设备管理器应出现 `HID-compliant mouse`（拔插一次确认）；
-- Mac：`ls /dev/cu.usbserial-*` 有设备，且 `python -m dma.cli doctor` 的 serial 一行为 OK；
-- 联调：`python -m dma.cli run --dry-run` 看健康状态是否 `ok`，再 `run` 观察鼠标是否响应。
+- Windows: Device Manager should show `HID-compliant mouse` (unplug and replug once to confirm);
+- Mac: `ls /dev/cu.usbserial-*` lists the device, and the serial line of `python -m dma.cli doctor`
+  is OK;
+- End to end: run `python -m dma.cli run --dry-run` and check that the health status is `ok`,
+  then `run` and watch whether the mouse responds.
 
-## 4. 上电行为
+## 4. Power-on behaviour
 
-| 时间 | 行为 |
+| Time | Behaviour |
 | --- | --- |
-| 0 ms | `Serial`(CDC) + `USB.begin()` + `Mouse.begin()`，创建 3 个任务；`g_last_rx_us` 从此刻起算 |
-| 0–300 ms | **deadman 状态**：不输出任何 HID，STATUS 的 `flags` bit0 = 1（正常现象） |
-| 收到第一个合法帧 | deadman 解除，`flags` bit0 = 0，开始按 1000 Hz 输出 |
-| 每 100 ms | 主动上报 STATUS（uptime / 计数 / 报告率 / flags） |
-| 连续 300 ms 无合法帧 | 立刻 `Mouse.release(MOUSE_LEFT)`、清空累加器、停止输出（`flags` bit0 = 1） |
+| 0 ms | `Serial`(CDC) + `USB.begin()` + `Mouse.begin()`, 3 tasks are created; `g_last_rx_us` starts counting here |
+| 0–300 ms | **deadman state**: no HID output at all, STATUS `flags` bit0 = 1 (this is normal) |
+| First valid frame received | deadman clears, `flags` bit0 = 0, output starts at 1000 Hz |
+| Every 100 ms | STATUS is reported proactively (uptime / counters / report rate / flags) |
+| 300 ms with no valid frame | immediately `Mouse.release(MOUSE_LEFT)`, clear the accumulator, stop output (`flags` bit0 = 1) |
 
-上电横幅（纯 ASCII，无 `0xA5`，主机解析器会当垃圾丢弃且不计 CRC 错）：
+Power-on banner (pure ASCII, no `0xA5`; the host parser discards it as garbage and does not
+count a CRC error):
 
 ```
 [esp32-hid] v2 proto, 1000 Hz, deadman 300 ms
@@ -133,102 +179,108 @@ pio device monitor -b 921600  # 双机拓扑下 monitor 看的是 UART 口
 
 ---
 
-## 5. 线协议（与 `src/dma/transport/protocol.py` 逐字节一致）
+## 5. Wire protocol (byte-for-byte identical to `src/dma/transport/protocol.py`)
 
 ```
 off 0 : 0xA5                                  magic
-off 1 : (2 << 4) | type                       version(高nibble) | type(低nibble)
-off 2 : seq                                   序号，回绕
-off 3 : len                                   payload 长度
+off 1 : (2 << 4) | type                       version (high nibble) | type (low nibble)
+off 2 : seq                                   sequence number, wraps around
+off 3 : len                                   payload length
 off 4 : payload[len]
-last  : CRC-8/ATM (poly 0x07, init 0, MSB-first, 不反射)，覆盖 bytes[0 : 4+len]
+last  : CRC-8/ATM (poly 0x07, init 0, MSB-first, not reflected), covering bytes[0 : 4+len]
 ```
 
-| type | 方向 | payload | 固件行为 |
+| type | Direction | payload | Firmware behaviour |
 | --- | --- | --- | --- |
-| 1 `MOVE` | 主机→设备 | `int16 LE dx`, `int16 LE dy` | 只累加到 `int32` 累加器；**绝不在解析上下文发 HID** |
-| 2 `BUTTON` | 主机→设备 | `uint8 mask`（bit0 = 左键） | 更新目标态 + 立即唤醒报告任务（µs 级响应，主机 tap 30 ms 不会丢） |
-| 3 `PING` | 主机→设备 | `uint32 LE counter` | 喂看门狗（不回包） |
-| 4 `STATUS` | **设备→主机** | 13 字节，见下 | 每 100 ms 主动上报 |
-| 5 `CONFIG` | 主机→设备 | 任意 | 保留：校验 CRC 后忽略，计入 `unknown`，同时视为链路存活 |
+| 1 `MOVE` | host→device | `int16 LE dx`, `int16 LE dy` | Only adds into the `int32` accumulator; **never emits HID from the parse context** |
+| 2 `BUTTON` | host→device | `uint8 mask` (bit0 = left button) | Updates the target state + immediately wakes the report task (µs-level response, so a host tap of 30 ms is never lost) |
+| 3 `PING` | host→device | `uint32 LE counter` | Feeds the watchdog (no reply) |
+| 4 `STATUS` | **device→host** | 13 bytes, see below | Reported proactively every 100 ms |
+| 5 `CONFIG` | host→device | arbitrary | Reserved: CRC is checked and the frame is then ignored, counted as `unknown`, and also treated as link-alive |
 
-**重同步**（与主机 `StreamParser` 同语义）：找不到 `0xA5` → 整段丢弃且不计错；
-`len > 128`、版本不是 2、CRC 不符 → **只丢 1 字节**继续找；半帧则等后续字节。
-这样热插拔、固件重启、USB 抖动都不会把链路焊死。
+**Resynchronisation** (same semantics as the host `StreamParser`): no `0xA5` found → discard the
+whole chunk and count no error; `len > 128`, version not 2, CRC mismatch → **drop only 1 byte**
+and keep scanning; a half frame waits for the following bytes. That way hot-plugging, firmware
+restarts and USB glitches can never wedge the link.
 
-### STATUS payload（13 字节，`struct "<IHHHHB"`）
+### STATUS payload (13 bytes, `struct "<IHHHHB"`)
 
-与主机 `protocol.STATUS_LEN == 13` / `decode_status()` 的 `struct.unpack("<IHHHHB", payload[:13])` 严格一致：
+Strictly consistent with the host's `protocol.STATUS_LEN == 13` /
+`decode_status()`'s `struct.unpack("<IHHHHB", payload[:13])`:
 
-| 偏移 | 字段 | 类型 | 说明 |
+| Offset | Field | Type | Notes |
 | --- | --- | --- | --- |
-| 0..3 | `uptime_ms` | `uint32` LE | 上电毫秒数（`esp_timer`，约 49 天回绕） |
-| 4..5 | `rx_frames` | `uint16` LE | 收到的**合法**帧数（MOVE/BUTTON/PING/CONFIG 全计），饱和到 65535 |
-| 6..7 | `crc_errors` | `uint16` LE | CRC / 长度 / 版本错次数，口径与主机 `StreamParser.crc_errors` 相同 |
-| 8..9 | `queue_drops` | `uint16` LE | 被丢弃的位移量（累加器饱和 / CRC 风暴 / deadman 清理），单位「报告数」 |
-| 10..11 | `report_hz` | `uint16` LE | 最近 100 ms 实际发出的 HID 报告数折算成 Hz（无位移时为 0，1000 可如实上报） |
-| 12 | `flags` | `uint8` | bit0 = deadman 生效中；bit1 = USB 已就绪/已枚举；其余位保留为 0 |
+| 0..3 | `uptime_ms` | `uint32` LE | Milliseconds since power-on (`esp_timer`, wraps after about 49 days) |
+| 4..5 | `rx_frames` | `uint16` LE | Number of **valid** frames received (MOVE/BUTTON/PING/CONFIG all counted), saturating at 65535 |
+| 6..7 | `crc_errors` | `uint16` LE | Count of CRC / length / version errors, counted the same way as the host's `StreamParser.crc_errors` |
+| 8..9 | `queue_drops` | `uint16` LE | Displacement that was discarded (accumulator saturation / CRC storm / deadman cleanup), in units of "reports" |
+| 10..11 | `report_hz` | `uint16` LE | HID reports actually sent in the last 100 ms, converted to Hz (0 when there is no displacement; 1000 is reported faithfully) |
+| 12 | `flags` | `uint8` | bit0 = deadman active; bit1 = USB ready/enumerated; the remaining bits are reserved as 0 |
 
-整帧 18 字节（magic + ver/type + seq + len + 13B payload + CRC）。字段全部手写小端写入，
-不依赖编译器的 struct 打包（协议是字节序契约，不是编译器契约）。
+The whole frame is 18 bytes (magic + ver/type + seq + len + 13B payload + CRC). Every field is
+written by hand in little-endian; we do not rely on the compiler's struct packing (the protocol
+is a byte-order contract, not a compiler contract).
 
-> 历史兼容：若对接早期 12 字节布局（`"<IHHHBB"`，`report_hz` 为 `uint8`，1000 Hz 会饱和成 255），
-> 把源码顶部 `STATUS_HZ_AS_U8` 置 `true` 即可回退；正常构建保持 `false`。
+> Backwards compatibility: to interoperate with the earlier 12-byte layout (`"<IHHHBB"`, where
+> `report_hz` is a `uint8` and 1000 Hz saturates to 255), set `STATUS_HZ_AS_U8` at the top of the
+> source to `true` to fall back; normal builds keep it `false`.
 
 ---
 
-## 6. 时序设计（为什么这样写）
+## 6. Timing design (why it is written this way)
 
-| 关注点 | 做法 |
+| Concern | Approach |
 | --- | --- |
-| 谁碰 HID | 只有 `report_task`。`Mouse.move/press/release` **全文件仅这三处调用点**，且同任务串行——`Mouse.move()` 会阻塞到下一个 HID 报告周期，多任务交叉调用会导致报告乱序、光标抖动 |
-| 报告节拍 | `report_task` 固定在 **core 1**，优先级 20；用「截止时刻 + 可被通知打断的等待」实现 `vTaskDelayUntil` 的定速语义，最后 ≤250 µs 用自旋对齐，避免 tick 量化把 1000 Hz 变成 1~2 ms 抖动 |
-| 按键延迟 | `BUTTON` 帧在解析任务里 `xTaskNotifyGive()` 唤醒报告任务 → 立刻下发 HID，实测 µs 级，远小于主机 30 ms tap |
-| 位移无损 | 单次 `Mouse.move` 每轴 ≤ ±127，超出部分留在累加器（上限 ±508，与主机 `planner` 的 `4×max_per_report` 同值），下一次报告继续发，**余数永不丢**。近目标时控制器才能收敛到亚像素 |
-| 抖动隔离 | 解析任务在 **core 0**（与 USB/TinyUSB 同核），报告任务独享 **core 1** |
-| CRC 风暴 | 连续 32 次 CRC 错 → 清空累加器（噪声不允许变成位移），`queue_drops` 记账 |
-| deadman | 300 ms 无合法帧 → 松键 + 停输出 + 清累加器；不松手是最危险的故障模式 |
-| 遥测 | 独立 `status_task`（core 0，低优先级）每 100 ms 发 STATUS；只在 CDC 真正挂载时写，避免写入阻塞拖慢其它任务 |
+| Who touches HID | Only `report_task`. `Mouse.move/press/release` **are called in exactly these three places in the whole file**, and serially from the same task — `Mouse.move()` blocks until the next HID report period, and calls interleaved across tasks reorder reports and make the cursor jitter |
+| Report tick | `report_task` is pinned to **core 1** at priority 20; "deadline + a wait that can be interrupted by a notification" reproduces the fixed-rate semantics of `vTaskDelayUntil`, with a spin-wait for the last ≤250 µs so that tick quantisation cannot turn 1000 Hz into 1–2 ms of jitter |
+| Button latency | The parse task wakes the report task with `xTaskNotifyGive()` on a `BUTTON` frame → HID is issued immediately; measured in the µs range, far below the host's 30 ms tap |
+| Lossless displacement | A single `Mouse.move` is capped at ±127 per axis; the excess stays in the accumulator (cap ±508, the same value as the host `planner`'s `4×max_per_report`) and goes out with the next report, **the remainder is never dropped**. Only then can the controller converge to sub-pixel near the target |
+| Jitter isolation | The parse task runs on **core 0** (the same core as USB/TinyUSB), the report task gets **core 1** to itself |
+| CRC storm | 32 consecutive CRC errors → clear the accumulator (noise must not become displacement), accounted in `queue_drops` |
+| deadman | 300 ms without a valid frame → release buttons + stop output + clear the accumulator; a stuck button is the most dangerous failure mode |
+| Telemetry | A separate `status_task` (core 0, low priority) sends STATUS every 100 ms; it writes only when CDC is actually mounted, so a blocking write cannot slow the other tasks down |
 
-任务布局：
+Task layout:
 
-| 任务 | core | 优先级 | 栈 | 职责 |
+| Task | core | Priority | Stack | Responsibility |
 | --- | --- | --- | --- | --- |
-| `hid_rx` | 0 | 8 | 4096 | 轮询 CDC → 字节流解析 → 累加器/按键/看门狗 |
-| `hid_report` | 1 | 20 | 3072 | 1000 Hz：deadman 判定 → 取子帧 → `Mouse.move()` |
-| `hid_status` | 0 | 3 | 3072 | 100 ms STATUS 遥测 + 报告率折算 |
+| `hid_rx` | 0 | 8 | 4096 | Poll CDC → parse the byte stream → accumulator/buttons/watchdog |
+| `hid_report` | 1 | 20 | 3072 | 1000 Hz: deadman check → take a sub-frame → `Mouse.move()` |
+| `hid_status` | 0 | 3 | 3072 | 100 ms STATUS telemetry + report-rate conversion |
 
-可调常量全部集中在源码顶部 `namespace fw`：`REPORT_HZ`、`DEADMAN_MS`、
-`MAX_PER_REPORT`、`AXIS_CAP`、`CRC_STORM_LIMIT`、`STATUS_PERIOD_MS`、任务核心/优先级/栈、
-`SERIAL_RX_BUFSZ`（CDC 环缓 2048 B，921600 bps 下 ≈22 ms 余量）。
+All tunables are gathered at the top of the source in `namespace fw`: `REPORT_HZ`,
+`DEADMAN_MS`, `MAX_PER_REPORT`, `AXIS_CAP`, `CRC_STORM_LIMIT`, `STATUS_PERIOD_MS`, the task
+cores/priorities/stacks, and `SERIAL_RX_BUFSZ` (2048 B CDC ring buffer, ≈22 ms of headroom at
+921600 bps).
 
 ---
 
-## 7. 验证
+## 7. Verification
 
 ### 7.1 `aim2 doctor`
 
 ```bash
-aim2 doctor            # 或：aim2 doctor --port /dev/cu.usbmodem1301
+aim2 doctor            # or: aim2 doctor --port /dev/cu.usbmodem1301
 ```
 
-`SerialLink.status()` 提供的字段应满足：
+The fields provided by `SerialLink.status()` should satisfy:
 
-| 字段 | 期望 |
+| Field | Expectation |
 | --- | --- |
-| `port` | `/dev/cu.usbmodem*`（自动探测顺序 `usbmodem` → `wchusbserial` → `ttyUSB/ttyACM`） |
-| `frames` / `errors` | `frames` 持续增长；`errors` 应恒为 0（连续 5 次写失败会触发重连） |
-| `crc_errors` | 恒定或极慢增长；持续增长 = 线材/供电问题 |
-| `device.uptime_s` | 上电后单调递增（设备没在重启） |
-| `device.rx_frames` | 与主机 `frames` 同量级增长（差值是重连窗口内的丢帧） |
-| `device.crc_errors` | 设备侧 CRC 错，应长期为 0 |
-| `device.queue_drops` | 长期为 0；持续增长 = 累加器饱和（主机一次给太多）或 CRC 风暴 |
-| `device.report_hz` | 有位移时接近固件 `REPORT_HZ`（1000），且不超过 USB 端点的实际轮询上限；无位移时为 0 |
+| `port` | `/dev/cu.usbmodem*` (auto-detection order `usbmodem` → `wchusbserial` → `ttyUSB/ttyACM`) |
+| `frames` / `errors` | `frames` keeps growing; `errors` should stay at 0 (5 consecutive write failures trigger a reconnect) |
+| `crc_errors` | constant or growing very slowly; steady growth = cable/power problem |
+| `device.uptime_s` | increases monotonically after power-on (the device is not rebooting) |
+| `device.rx_frames` | grows by the same order of magnitude as the host's `frames` (the difference is frames lost inside reconnect windows) |
+| `device.crc_errors` | device-side CRC errors, should stay at 0 in the long run |
+| `device.queue_drops` | 0 in the long run; steady growth = accumulator saturation (the host fed too much at once) or a CRC storm |
+| `device.report_hz` | close to the firmware's `REPORT_HZ` (1000) while there is displacement, and never above the USB endpoint's real polling ceiling; 0 when there is no displacement |
 
-> `flags`（deadman / USB 就绪）目前没有进 `SerialLink.status()['device']`，需要主机侧
-> 在 `status()` 与 metrics 里补一行输出才能看到。
+> `flags` (deadman / USB ready) is not currently exposed in
+> `SerialLink.status()['device']`; a host-side output line in `status()` and in the metrics is
+> needed before you can see it.
 
-### 7.2 不依赖 `aim2` 的裸机自检（只用项目自带协议模块）
+### 7.2 Bare-metal self-check without `aim2` (using only the project's own protocol module)
 
 ```python
 import sys, time, serial
@@ -236,120 +288,143 @@ sys.path.insert(0, "src")
 from dma.transport import protocol as P
 
 ser = serial.Serial("/dev/cu.usbmodem1301", 921600, timeout=0.5)
-# 1) 读 STATUS：应每 100 ms 一帧，magic/CRC/字段自洽
+# 1) Read STATUS: one frame every 100 ms, magic/CRC/fields should be self-consistent
 p = P.StreamParser()
 deadline = time.time() + 1.0
 while time.time() < deadline:
     for kind, payload, seq in p.feed(ser.read(64)):
         if kind == P.T_STATUS:
-            st = P.decode_status(payload)          # 13 字节 "<IHHHHB"
+            st = P.decode_status(payload)          # 13 bytes "<IHHHHB"
             print(f"uptime={st.uptime_ms}ms rx={st.rx_frames} crc={st.crc_errors} "
                   f"drops={st.queue_drops} hz={st.report_hz} flags={st.flags:#04x}")
-# 2) 让光标走 100 px 再回来（先确认没有游戏在跑）
+# 2) Move the cursor 100 px and back (first make sure no game is running)
 for dx in (50, 50, -50, -50):
     ser.write(P.encode_move(dx, 0, 0)); time.sleep(0.01)
-# 3) 一次 30 ms 的点击
+# 3) A single 30 ms click
 ser.write(P.encode_button(1, 0)); time.sleep(0.03); ser.write(P.encode_button(0, 0))
-# 4) 静默 0.5 s → 设备应进入 deadman（flags bit0 = 1），且不会有按键残留
+# 4) Stay silent for 0.5 s → the device should enter deadman (flags bit0 = 1), with no button left stuck
 ```
 
-### 7.3 断线安全（必做）
+### 7.3 Disconnect safety (mandatory)
 
-1. 按住左键的 tap 进行中（`BUTTON 1` 已发、`BUTTON 0` 未发）；
-2. `Ctrl-C` 掉 `aim2`（或直接拔掉 Mac 侧 USB）；
-3. **300 ms 内左键必须自己弹起**，之后没有任何位移输出。
+1. Start a tap with the left button held (`BUTTON 1` sent, `BUTTON 0` not yet sent);
+2. `Ctrl-C` `aim2` (or just unplug the USB cable on the Mac side);
+3. **The left button must release by itself within 300 ms**, and no displacement output follows.
 
-### 7.4 仓库内可做的静态回归（已做）
+### 7.4 Static regression possible inside the repo (already done)
 
-`firmware/esp32_hid/esp32_hid.ino` 的协议核心（CRC、重同步、子帧拆分、deadman、
-STATUS 字节）已在宿主机上用桩头文件编译并跑过 35 项断言，且与
-`src/dma/transport/protocol.py` 产生的真实帧逐字节对拍通过（含 13 字节 STATUS 交给
-`decode_status()` 反解校验）；**USB 枚举、HID 报告
-周期、真机报告率、deadman 的真实松键效果只能上板验证**（见 §9）。
+The protocol core of `firmware/esp32_hid/esp32_hid.ino` (CRC, resync, sub-frame splitting,
+deadman, STATUS bytes) has been compiled against stub headers on the host and run through 35
+assertions, and cross-checked byte-for-byte against real frames produced by
+[`src/dma/transport/protocol.py`](../../src/dma/transport/protocol.py) (including unpacking the
+13-byte STATUS through `decode_status()`); **USB enumeration, HID report timing, the report rate
+on real hardware, and the real button release of deadman can only be verified on the board**
+(see §9).
 
 ---
 
-## 8. 常见问题
+## 8. Troubleshooting (FAQ)
 
-### HID 掉线 / 设备不枚举
+### HID drops off / the device does not enumerate
 
-| 现象 | 原因 | 处理 |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Mac 只看到串口、没有鼠标 | USB Mode 选成了 `Hardware CDC and JTAG` | 改 `USB-OTG (TinyUSB)` + `USB CDC On Boot: Enabled`，重新烧录 |
-| 完全没有设备 | 插了 `UART` 口（CP2102），不是原生 USB 口 | 换到丝印 `USB` 的口 |
-| 完全没有设备 | 充电线 / 坏线 / Hub / KVM | 换线、直连 |
-| 枚举后几十秒又消失 | 供电跌落（长线 + 克隆板）；或主机侧 `usbmodem` 被其它程序占用 | 换短线、去掉 Hub；`lsof /dev/cu.usbmodem*` 查占用 |
-| macOS 睡眠唤醒后失效 | USB 重枚举，`aim2` 会走 `reconnects` 重连 | 唤醒后确认 `aim2 doctor` 里 `reconnects` 增长且 `device.uptime_s` 归零（设备重启属正常） |
+| The Mac sees only a serial port, no mouse | USB Mode was set to `Hardware CDC and JTAG` | Change to `USB-OTG (TinyUSB)` + `USB CDC On Boot: Enabled`, re-flash |
+| No device at all | The `UART` port (CP2102) is plugged in, not the native USB port | Move to the port silkscreened `USB` |
+| No device at all | Charge-only cable / bad cable / Hub / KVM | Change the cable, connect directly |
+| Enumerates, then disappears after tens of seconds | Power droop (long cable + clone board); or `usbmodem` on the host side is held by another program | Use a short cable, remove the Hub; check the holder with `lsof /dev/cu.usbmodem*` |
+| Dead after macOS sleep/wake | USB re-enumeration, `aim2` reconnects via `reconnects` | After waking, confirm `reconnects` grows in `aim2 doctor` and `device.uptime_s` restarts from zero (a device reboot is normal) |
 
-### 报告率不到 1000 Hz
+### Report rate below 1000 Hz
 
-1. **先确认量的是哪一段**：`device.report_hz` 是「最近 100 ms 实际发出的 HID 报告数折算」，
-   没有位移时报 0 是正常的；主机侧 `report_hz` 字段是 uint16，1000 不会截断。
-2. 主机侧 `output.report_hz`（默认 500）会限制发送帧率；固件最多按 1000 Hz 出报告，
-   但没有新位移就不发空报告。
-3. USB 中断端点 `bInterval` 决定上限：本固件用 core 3.x 的 `USBHIDMouse`（1 ms 周期）。
-   接了 Hub/KVM 后主机可能降级。
-4. 串口侧不是瓶颈：921600 bps ≈ 92 kB/s，500~1000 帧/s × 9~17 B ≈ 15 kB/s，余量 6 倍。
-5. CPU 频率必须 240 MHz；如果同时开了 WiFi/蓝牙，优先级 20 的报告任务仍可能被
-   射频任务的长时间临界区拖慢——**本桥不要开 WiFi/BT**。
+1. **First confirm which segment you are measuring**: `device.report_hz` is "the number of HID
+   reports actually sent in the last 100 ms, converted to Hz", so reporting 0 when there is no
+   displacement is normal; the host-side `report_hz` field is a uint16 and 1000 is not truncated.
+2. The host-side `output.report_hz` (default 500) caps the send frame rate; the firmware emits
+   reports at up to 1000 Hz, but sends no empty report when there is no new displacement.
+3. The USB interrupt endpoint's `bInterval` sets the ceiling: this firmware uses core 3.x's
+   `USBHIDMouse` (1 ms period). With a Hub/KVM in between, the host may downgrade it.
+4. The serial side is not the bottleneck: 921600 bps ≈ 92 kB/s, and 500–1000 frames/s × 9–17 B
+   ≈ 15 kB/s, a 6× margin.
+5. CPU frequency must be 240 MHz; if WiFi/Bluetooth is enabled as well, the priority-20 report
+   task can still be delayed by long critical sections in the radio tasks — **do not enable
+   WiFi/BT on this bridge**.
 
-### 按键粘滞（最危险的故障）
+### Stuck buttons (the most dangerous failure)
 
-本固件有三道防线，按顺序排查：
+This firmware has three lines of defence; check them in order:
 
-1. **deadman**：300 ms 无合法帧即 `release`。若仍粘住，说明设备仍在收帧（主机没停），
-   或 USB 已断（此时 OS 会在设备移除时释放按键，但仍建议 `REPORT_HZ` 保持、`DEADMAN_MS` 不要调大）。
-2. **CRC 风暴**：连续 32 次 CRC 错会清累加器，但**不会**自动松键（松键由 deadman 负责）。
-   若线材很差、帧时断时续，deadman 可能一直不触发（偶发好帧续命）——这属于线材问题，
-   换线，看 `device.crc_errors`。
-3. **主机侧 `FireCfg.tap_s = 30 ms`**：若 `aim2` 在发 `BUTTON 1` 后崩溃，设备靠 deadman 兜底。
-   若要更保险，把 `DEADMAN_MS` 降到 150 ms（代价：主机卡顿时更容易误判为掉线）。
+1. **deadman**: no valid frame for 300 ms → `release`. If the button still sticks, the device is
+   still receiving frames (the host never stopped), or USB is already gone (the OS then releases
+   buttons on device removal, but it is still worth keeping `REPORT_HZ` and not raising
+   `DEADMAN_MS`).
+2. **CRC storm**: 32 consecutive CRC errors clear the accumulator, but they do **not** release
+   the button (releasing is deadman's job). With a bad cable and intermittent frames, deadman may
+   never fire (an occasional good frame keeps the link alive) — that is a cable problem: change
+   the cable and watch `device.crc_errors`.
+3. **Host-side `FireCfg.tap_s = 30 ms`**: if `aim2` crashes after sending `BUTTON 1`, the device
+   relies on deadman as the backstop. For extra safety, lower `DEADMAN_MS` to 150 ms (the cost: a
+   host stall is more easily misread as a disconnect).
 
-其他可能被误判为「粘滞」的情况：目标游戏自己吞了 mouse-up（前台失焦）、
-KVM 切换时 HID 状态被缓存、以及把 `BUTTON` 帧发成了「只发按下不发抬起」。
+Other situations that can be mistaken for a "stuck button": the target game swallowing the
+mouse-up by itself (lost foreground), HID state cached across a KVM switch, and sending `BUTTON`
+frames that only press and never release.
 
-### 光标抖动 / 位移发飘
+### Cursor jitter / drifting displacement
 
-- **不要在别处调用 `Mouse.*`**：全文件只有 `report_task` 调，改代码时务必保持。
-- 累加器上限 `AXIS_CAP=508` 若被改小，快速甩枪会被截断（`queue_drops` 会涨）。
-- 解析任务与 USB 同核（core 0）是刻意设计；把 `report_task` 也挪到 core 0 会明显变差。
-- 主机侧 `planner` 的 `max_per_report` 与固件 `MAX_PER_REPORT` 都是 127，不要只改一边。
+- **Do not call `Mouse.*` anywhere else**: only `report_task` calls it in the whole file, and keep
+  it that way while editing the code.
+- If the accumulator cap `AXIS_CAP=508` is reduced, fast flicks get clipped (`queue_drops` will
+  rise).
+- The parse task sharing a core with USB (core 0) is deliberate; moving `report_task` to core 0 as
+  well makes things noticeably worse.
+- The host `planner`'s `max_per_report` and the firmware's `MAX_PER_REPORT` are both 127; never
+  change only one side.
 
-### 串口找不到 / `aim2` 报「未找到串口设备」
+### Serial port not found / `aim2` reports "no serial device found"
 
-- `Serial` 落到了 UART0 → 说明 `USB CDC On Boot` 没开（见 §2 矩阵）。
-- 端口名不是 `usbmodem`（例如用了 CP2102 口）→ `SerialLink.resolve_port()` 会先匹配
-  `/dev/cu.usbmodem*`，插错口时会连到错误的设备。
-- macOS 上被别的程序占用（Arduino 串口监视器、`screen`）→ 关掉再试。
+- `Serial` landed on UART0 → `USB CDC On Boot` is not enabled (see the §2 matrix).
+- The port name is not `usbmodem` (for example you used the CP2102 port) →
+  `SerialLink.resolve_port()` matches `/dev/cu.usbmodem*` first, so a wrongly inserted port
+  connects to the wrong device.
+- On macOS it is held by another program (Arduino serial monitor, `screen`) → close it and retry.
 
-### 烧录失败
+### Flashing fails
 
-- `A fatal error occurred: Failed to connect`：按住 BOOT → 点 RST → 松开 BOOT 再上传。
-- 端口选成了 UART 口 → 改选原生 USB 口（下载也能走原生 USB）。
-- 降 `upload_speed` 到 `115200`。
+- `A fatal error occurred: Failed to connect`: hold BOOT → tap RST → release BOOT, then upload
+  again.
+- The port was set to the UART port → select the native USB port instead (download mode also works
+  over the native USB).
+- Lower `upload_speed` to `115200`.
 
 ---
 
-## 9. 只能上板验证的项（宿主机回归覆盖不到）
+## 9. Items that can only be verified on the board (host regression cannot reach them)
 
-1. **USB 枚举**：复合设备描述符、HID 报告描述符是否被 macOS/Windows/Linux 接受，
-   `bInterval` 实际值。
-2. **真实报告率与抖动**：`Mouse.move()` 阻塞语义 + TinyUSB FIFO + 主机轮询共同决定，
-   只有用示波器/逻辑分析仪抓 D+/D-，或在被控端用 `raw input` 采样时间戳才能确证。
-3. **按键 µs 级响应**：代码路径是「解析任务 notify → 报告任务 apply」，理论 µs 级，
-   但实际延迟含 USB 帧调度，需在目标机上看 HID 报告时间戳。
-4. **deadman 的真实松键**：需要 OS 侧观察「按住 → 断线 → 300 ms 内自动弹起」。
-5. **921600 CDC 吞吐与 `SERIAL_RX_BUFSZ` 边界**：极端突发（1000 帧/s 连续数秒）下是否溢出。
-6. **长时间稳定性**：≥ 8 h 连续运行、内存不涨、`crc_errors` 不漂。
-7. **与目标游戏/系统的兼容性**：部分游戏对「非物理鼠标」的 raw input 有额外过滤与加速曲线，
-   属于主机侧标定问题，但只能在真机上确认。
+1. **USB enumeration**: whether the composite-device descriptors and the HID report descriptor are
+   accepted by macOS/Windows/Linux, and the actual `bInterval` value.
+2. **Real report rate and jitter**: decided jointly by `Mouse.move()` blocking semantics + the
+   TinyUSB FIFO + host polling; the only way to confirm is to probe D+/D- with an
+   oscilloscope/logic analyser, or to sample timestamps with `raw input` on the controlled machine.
+3. **µs-level button response**: the code path is "parse task notify → report task apply", µs-level
+   in theory, but the real latency includes USB frame scheduling, so you must look at HID report
+   timestamps on the target machine.
+4. **deadman's real button release**: you need to observe "held → link down → auto-release within
+   300 ms" on the OS side.
+5. **921600 CDC throughput and the `SERIAL_RX_BUFSZ` boundary**: whether it overflows under extreme
+   bursts (1000 frames/s for several seconds in a row).
+6. **Long-run stability**: ≥ 8 h of continuous operation, no memory growth, `crc_errors` not
+   drifting.
+7. **Compatibility with the target game/system**: some games apply extra filtering and an
+   acceleration curve to raw input from "non-physical mice"; that is a host-side calibration issue,
+   but it can only be confirmed on real hardware.
 
 ---
 
-## 10. 文件
+## 10. Files
 
-| 文件 | 内容 |
+| File | Contents |
 | --- | --- |
-| `esp32_hid.ino` | 固件全部实现（单文件，无第三方依赖，中文注释逐段说明） |
-| `platformio.ini` | PlatformIO 工程（主 env 可用；`esp32-s3-hwcdc-jtag` 仅规格对照） |
-| `README.md` | 本文档 |
+| `esp32_hid.ino` | The entire firmware implementation (single file, no third-party dependencies, comments explaining each section) |
+| `platformio.ini` | PlatformIO project (the main env is usable; `esp32-s3-hwcdc-jtag` is a spec comparison only) |
+| `README.md` | This document |

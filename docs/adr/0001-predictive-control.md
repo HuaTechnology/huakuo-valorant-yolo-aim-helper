@@ -1,178 +1,189 @@
-# ADR-0001：用预测控制替代纯 PID
+<div align="right">
 
-- 状态：已接受（Accepted）
-- 日期：2026-11-21
-- 决策范围：`src/dma/control/controller.py`、`src/dma/control/latency.py`、`src/dma/engine/runtime.py`
-- 相关：ADR-0002（世界坐标跟踪）、[LATENCY_BUDGET](../LATENCY_BUDGET.md)、[TUNING](../TUNING.md)
+[简体中文](../zh-CN/adr/0001-predictive-control.md) | **English**
+
+</div>
+
+# ADR-0001: Replacing pure PID with predictive control
+
+> ⚠️ **For learning, research and engineering study only.**
+> Do not use this project in any competitive or ranked setting. Automated aiming
+> violates the terms of service of most online games and may lead to permanent bans.
+> You are solely responsible for how you use it.
+
+- Status: Accepted
+- Date: 2026-11-21
+- Decision scope: `src/dma/control/controller.py`, `src/dma/control/latency.py`, `src/dma/engine/runtime.py`
+- Related: ADR-0002 (world-frame tracking), [LATENCY_BUDGET](../LATENCY_BUDGET.md), [TUNING](../TUNING.md)
 
 ---
 
-## 1. 背景
+## 1. Background
 
-v1 的控制律是「PD + 抗饱和积分 + 距离自适应 EMA + 分段 kp」：
+The v1 control law was "PD + anti-windup integral + distance-adaptive EMA + piecewise kp":
 
-- `aim.py::AimController.update` 对**过期的屏幕误差**做 PID；
-- 增益是在 60 Hz 主循环里手调的，没有「控制频率」概念；
-- 延迟靠 `predict.py` 的启发式估计，默认还经常关掉；
-- 串口按 127 分块发送，**余数丢弃**，所以必须保留 4 px 死区才能不抖。
+- `aim.py::AimController.update` runs PID on **stale screen error**;
+- gains were hand-tuned in the 60 Hz main loop, there was no notion of "control frequency";
+- latency relied on the heuristics in `predict.py`, and was often disabled by default;
+- the serial port sends in blocks of 127 and **drops the remainder**, so a 4 px dead band had to be kept to avoid jitter.
 
-交接文档记录的现象：
+Phenomena recorded in docs/MEASUREMENTS.md:
 
-| 现象 | v1 解释 |
+| Symptom | v1 explanation |
 |---|---|
-| 高增益 → 「弹簧」震荡 | 延迟 + 高增益 → 过冲极限环（交接文档 §5 第 5 条） |
-| 低增益 → 跟枪滞后 | 对过期误差做比例控制，稳态滞后 ∝ 速度/增益 |
-| 改采集/控制帧率就重调 | 增益是「每帧」量纲，不是「每秒/每生效窗口」 |
-| 甩枪后回弹 | 积分 windup + 无前馈/延迟补偿 |
-| 实测 D=1 帧，但不敢用 | 延迟估计不可信，预判默认关闭（`config.py` 的 `PREDICT_FRAMES=0`） |
+| High gain → "spring" oscillation | latency + high gain → overshoot limit cycle (docs/MEASUREMENTS.md) |
+| Low gain → tracking lag | proportional control on stale error, steady-state lag ∝ velocity/gain |
+| Retune after changing capture/control frame rate | gain had a "per frame" dimension, not "per second/per apply window" |
+| Rebound after a flick | integral windup + no feedforward/latency compensation |
+| Measured D=1 frame, but unusable | latency estimation untrustworthy, prediction off by default (`PREDICT_FRAMES=0` in `config.py`) |
 
-v1 代码注释里还有两组仿真结论（`aim.py` docstring）：
+The v1 code comments also contain two simulation conclusions (`aim.py` docstring):
 
 ```
-D=2: 初始过冲≈13px，跟枪滞后≈8.7px
-D=3: 初始过冲≈44px，跟枪滞后≈8.4px
+D=2: initial overshoot ≈13px, tracking lag ≈8.7px
+D=3: initial overshoot ≈44px, tracking lag ≈8.4px
 ```
 
-这说明：**同样的增益，延迟从 2 帧变 3 帧，过冲从 13 px 变成 44 px**。纯 PID 在延迟变化时没有稳定的工作点，只能不断手调。
+This shows: **with the same gain, going from 2 to 3 frames of latency changes the overshoot from 13 px to 44 px**. Pure PID has no stable operating point when latency changes, so it can only be hand-tuned over and over.
 
 ---
 
-## 2. 决策
+## 2. Decision
 
-把控制对象显式建模为**带延迟的积分器**，控制律围绕这个模型设计，而不是继续给 PID 打补丁。
+Model the plant explicitly as a **delayed integrator** and design the control law around that model, instead of patching PID further.
 
-### 2.1 被控对象
+### 2.1 Plant
 
 ```
 e(t) = p(t - L_measure) - c(t - L_apply)
 ```
 
-- `p`：目标位置（屏幕系）。
-- `c`：我们累计发出的位移（屏幕系）。
-- `L_measure`：画面产生 → 检测可用。
-- `L_apply`：命令发出 → 画面/准星生效。
-- `L = L_measure + L_apply`：闭环总延迟，由 `LatencyEstimator` 在线辨识。
+- `p`: target position (screen frame).
+- `c`: the displacement we have cumulatively sent (screen frame).
+- `L_measure`: frame produced → detection available.
+- `L_apply`: command issued → visible on screen/crosshair.
+- `L = L_measure + L_apply`: total closed-loop latency, identified online by `LatencyEstimator`.
 
-`Engine.step` 把 `L` 拆成：
+`Engine.step` splits `L` into:
 
 ```python
-age_s   = det_age + split * loop_s          # 目标外推到「现在」
-apply_s = max(dt, (1 - split) * loop_s)     # 命令生效窗口
-lead_s  = loop_s + det_age                  # 开火预览
+age_s   = det_age + split * loop_s          # extrapolate the target to "now"
+apply_s = max(dt, (1 - split) * loop_s)     # command apply window
+lead_s  = loop_s + det_age                  # fire preview
 ```
 
-### 2.2 控制律
+### 2.2 Control law
 
-`PredictiveAim.step`：
+`PredictiveAim.step`:
 
 ```
 scale = clamp(dt / apply_s, 0.02, 1.0)
 kp    = kp_near + (kp_far - kp_near) * smoothstep(near_px, far_px, dist)
-ff    = clamp(v * apply_s * lead_gain, ±lead_max)     # coasting 时 ×0.4
+ff    = clamp(v * apply_s * lead_gain, ±lead_max)     # ×0.4 while coasting
 u     = scale * (kp*e + ki*I + ff) + kd*(e - e_prev)
 u     = slew_limit(u)
 u     = clamp_magnitude(u, max_step * scale)
-I    += e*dt（仅 dist < integral_gate），clamp 到 integral_limit
-饱和时 I 上限 = (max_u - |PD+FF|) / ki
+I    += e*dt (only when dist < integral_gate), clamp to integral_limit
+when saturated, I ceiling = (max_u - |PD+FF|) / ki
 ```
 
-五个设计点：
+Five design points:
 
-1. **速度前馈放在 kp 之外**。前馈补偿的是「目标在 `apply_s` 内自己会走多远」，不应该被比例增益缩放；否则纯比例环对匀速目标的稳态滞后是 `v*apply/kp`，这正是 v1「跟枪滞后」的来源。
-2. **前馈限幅** `lead_max=70 px`。速度估计来自 Kalman，坏帧/瞬时误检可能给出很大的 `v`；限幅保证一次误判不会变成 600 px 过冲。coasting 时前馈再乘 0.4，因为外推速度不如实测可信。
-3. **速率归一化** `scale = dt/apply_s`。控制律的语义是「在命令生效窗口内走多少像素」，不是「每 tick 走多少」。没有 `scale`，240 Hz 环每单位时间的位移是 60 Hz 的 4 倍，延迟下必然震荡——这正是 v1 增益「只在 60 fps 有效」的根因。
-4. **增益调度**：远距 `kp_far`（默认 0.85）接近死拍，近距 `kp_near`（默认 0.50）更保守，因为近距误差更多来自检测噪声/延迟估计误差，而不是目标真实运动。用 `smoothstep(26,260)` 连续过渡，避免 v1 分段 kp 的硬切换。
-5. **抗饱和用余量投影**，不是简单 clamp：饱和时积分器只能保留「输出预算减去 P/D/FF 已占用」的部分。v1 的 `integral_limit` 固定 100 px，甩枪时积分继续累积，甩完就回弹。
+1. **Velocity feedforward sits outside kp**. Feedforward compensates "how far the target moves on its own within `apply_s`", and should not be scaled by the proportional gain; otherwise a purely proportional loop has a steady-state lag of `v*apply/kp` on a constant-velocity target, which is exactly the source of v1's "tracking lag".
+2. **Feedforward clamping** `lead_max=70 px`. The velocity estimate comes from the Kalman filter, and a bad frame/instantaneous misdetection may produce a huge `v`; clamping guarantees one misjudgement does not become a 600 px overshoot. While coasting the feedforward is multiplied by another 0.4, because extrapolated velocity is less trustworthy than measured velocity.
+3. **Rate normalisation** `scale = dt/apply_s`. The control law's semantics are "how many pixels to move within the command apply window", not "per tick". Without `scale`, a 240 Hz loop moves 4× as far per unit time as a 60 Hz loop and must oscillate under latency — this is exactly the root cause of v1 gains "only working at 60 fps".
+4. **Gain scheduling**: far `kp_far` (default 0.85) is close to dead beat, near `kp_near` (default 0.50) is more conservative, because near errors come more from detection noise/latency estimation error than from real target motion. The transition uses `smoothstep(26,260)` to avoid the hard switching of v1's piecewise kp.
+5. **Anti-windup by headroom projection**, not a simple clamp: when saturated the integrator may only keep "output budget minus what P/D/FF already consumed". v1's `integral_limit` was a fixed 100 px, so the integral kept accumulating during a flick and rebounded afterwards.
 
-### 2.3 延迟辨识
+### 2.3 Latency identification
 
-`LatencyEstimator` 在**检测事件**上做一维系统辨识：
+`LatencyEstimator` performs one-dimensional system identification **on detection events**:
 
 ```
-cost(m) = median_k |Δe_k + u_{k-m}|      （二维取 L1 和）
+cost(m) = median_k |Δe_k + u_{k-m}|      (L1 sum over the two dimensions)
 m*      = argmin cost(m)
 conf    = 1 - cost(m*) / median(cost)
 ```
 
-- 候选 `m ∈ [0,10]` 帧，窗口 45 个检测样本。
-- 只有 `conf >= latency_min_conf`（默认 0.2）才用 `loop_s` 平滑更新（`smoothing=0.25`）。
-- 目标静止/我们不动时，误差曲线平坦，`conf` 低，保持先验——这是有意的，不做「无激励辨识」。
+- candidates `m ∈ [0,10]` frames, window of 45 detection samples.
+- only when `conf >= latency_min_conf` (default 0.2) is `loop_s` updated with smoothing (`smoothing=0.25`).
+- when the target is stationary/we are not moving, the error curve is flat, `conf` is low, and the prior is kept — this is intentional, no "identification without excitation".
 
-为什么不用分段计时器：`perception.infer_ms`/`transport.write_ms` 只能看到 5–15 ms 的段；真正主导的采集卡/显示/游戏输入 tick 在主机侧不可见，只能在闭环里估。
+Why not a per-stage timer: `perception.infer_ms`/`transport.write_ms` only see the 5–15 ms stages; the truly dominant capture card/display/game input tick is invisible from the host and can only be estimated in the closed loop.
 
-### 2.4 保留 legacy
+### 2.4 Keeping legacy
 
-`aim.controller="legacy"` 仍然可切到 `LegacyAim`（包装 v1 `AimController`）：
+`aim.controller="legacy"` can still switch to `LegacyAim` (wrapping the v1 `AimController`):
 
-- 用于 A/B、回放对照、以及「v2 引擎 + v1 控制律」的降级运行；
-- 它不是完整 v1 回滚（世界系/线程/协议仍是 v2），见 [OPERATIONS §7](../OPERATIONS.md#7-回滚到-v1)。
+- used for A/B, replay comparison, and degraded operation as "v2 engine + v1 control law";
+- it is not a full v1 rollback (world frame/threads/protocol are still v2), see [OPERATIONS §7](../OPERATIONS.md#7-rolling-back-to-v1).
 
 ---
 
-## 3. 放弃的方案
+## 3. Rejected options
 
-| 方案 | 为什么放弃 |
+| Option | Why rejected |
 |---|---|
-| **纯 PID，提高 kp 硬扛** | 延迟变化时没有稳定工作点；v1 的 D=2→3 过冲 13→44 px 就是证据。高 kp 在延迟下形成极限环，低 kp 稳态滞后，二者不可兼得 |
-| **完整 Smith 预测器** | 需要精确的模型/队列状态；把「已发未生效位移」反馈进预测，检测抖动会被放大。`predict.py` docstring 记录 v1 实测：完整 Smith 抖动大，限幅前馈把滞后从 9 px 降到 3–4 px 且抖动保持基线。v2 进一步去掉了输出队列（`MotionPlanner` 只保留累加器），Smith 的「pending 队列」前提也不成立 |
-| **位置死区补偿** | 用死区掩盖量化误差，代价是近距永远有 4 px 死区（v1 的 `deadzone=4.0`）。v2 用 `MotionPlanner` 携带余数，亚像素误差可以累积到 1 count，死区降到 1.5 px 只用于「保持」而不是「掩盖」 |
-| **固定帧数预判**（v1 `PREDICT_FRAMES`） | 帧数不是物理量；60→120/240 Hz 后同一「2 帧」含义全变。v2 用秒 + 在线辨识，`lead_max` 限幅 |
-| **MPC / LQR** | 对象是一维延迟积分器，模型误差主要来自延迟估计和检测噪声，不是高阶动态；4.17 ms 控制预算里做 QP 没有收益，且验证成本高。当前用 6 个参数的坐标下降 + 闭环仿真就能覆盖 |
-| **学习型控制（RL/模仿）** | 不可解释、不可回放、安全边界难保证；没有足够真实数据前不纳入实时回路 |
+| **Pure PID with higher kp to force it** | no stable operating point when latency changes; v1's D=2→3 overshoot going 13→44 px is the evidence. High kp limit-cycles under latency, low kp lags in steady state, you cannot have both |
+| **Full Smith predictor** | needs an exact model/queue state; feeding "sent but not yet applied displacement" back into the prediction amplifies detection jitter. The `predict.py` docstring records the v1 measurement: the full Smith predictor jittered a lot, clamped feedforward cut the lag from 9 px to 3–4 px while jitter stayed at baseline. v2 further removed the output queue (`MotionPlanner` only keeps an accumulator), so Smith's "pending queue" premise no longer holds |
+| **Position dead-band compensation** | using a dead band to hide quantisation error costs a permanent 4 px dead band up close (v1's `deadzone=4.0`). v2 has `MotionPlanner` carry the remainder, so sub-pixel error accumulates up to 1 count, and the 1.5 px dead band is used for "hold", not for "hide" |
+| **Fixed-frame prediction** (v1 `PREDICT_FRAMES`) | frames are not a physical quantity; after 60→120/240 Hz the same "2 frames" means something completely different. v2 uses seconds + online identification with `lead_max` clamping |
+| **MPC / LQR** | the plant is a one-dimensional delayed integrator, and model error comes mainly from latency estimation and detection noise, not from high-order dynamics; solving a QP within the 4.17 ms control budget brings no benefit and costs a lot to validate. Coordinate descent over 6 parameters + closed-loop simulation already covers it |
+| **Learning-based control (RL/imitation)** | unexplainable, non-replayable, safety boundaries hard to guarantee; not put into the real-time loop before there is enough real data |
 
 ---
 
-## 4. 后果
+## 4. Consequences
 
-### 4.1 正面
+### 4.1 Benefits
 
-- 延迟变化时只需保证 `loop_s` 估计可信，增益不需要随帧率重调。
-- 中距/远距/甩枪的仿真指标显著改善（`docs/UPGRADE_REPORT.md` §3.1）：`strafe_mid` 命中窗口 0.53→0.99、`strafe_far` 0.34→0.96、`dash` 恢复 0.16→0.09 s。
-- `peek`/`jitter` 的稳态 `track_rms` 有退化（2.05→8.50、3.07→4.68），来源是 `coast_s` 外推和较弱输出平滑；这是已知代价，调参见 [TUNING §5.3](../TUNING.md#53-回归门禁)。
+- when latency changes you only need the `loop_s` estimate to be trustworthy, gains do not need retuning with the frame rate.
+- simulation metrics for mid range/long range/flicks improve markedly (`docs/MEASUREMENTS.md` §4): `strafe_mid` hit window 0.53→0.99, `strafe_far` 0.34→0.96, `dash` recovery 0.16→0.09 s.
+- `peek`/`jitter` degrade in steady-state `track_rms` (2.05→8.50, 3.07→4.68), caused by `coast_s` extrapolation and weaker output smoothing; this is a known cost, see [TUNING §5.3](../TUNING.md#53-regression-gate) for tuning.
 
-### 4.2 成本/风险
+### 4.2 Costs/risks
 
-| 风险 | 缓解 |
+| Risk | Mitigation |
 |---|---|
-| 延迟估计错误 → 前馈/外推方向错 | `confidence` 门限 + 先验；`lead_max` 限幅；低置信度不调高 `kp_far` |
-| 世界系尺度错 → 速度估计错 | 强制 `output.gain` 标定（[CALIBRATION §3](../CALIBRATION.md#3-灵敏度与增益标定)） |
-| 近距噪声 → 抖 | 死区滞回 + `output_ema` + 低 `kp_near`；不要用提高 `kd` 硬压 |
-| 积分 windup | 条件积分 + 余量投影 + 换靶 `controller.reset()` |
-| 换靶状态残留 | `Engine.step` 在 `target.tid` 变化时重置控制器（v2 新增） |
-| 参数语义变化 | `legacy` 保留；`aim.*` 字段有 `FIELDS` 帮助文本；`config diff` 审计 |
+| Wrong latency estimate → feedforward/extrapolation in the wrong direction | `confidence` threshold + prior; `lead_max` clamping; do not raise `kp_far` at low confidence |
+| Wrong world-frame scale → wrong velocity estimate | mandatory `output.gain` calibration ([CALIBRATION §3](../CALIBRATION.md#3-sensitivity-and-gain-calibration)) |
+| Near-range noise → jitter | dead-band hysteresis + `output_ema` + low `kp_near`; do not force it down with higher `kd` |
+| Integral windup | conditional integration + headroom projection + `controller.reset()` on target switch |
+| Residual state after a target switch | `Engine.step` resets the controller when `target.tid` changes (new in v2) |
+| Parameter semantics changed | `legacy` kept; `aim.*` fields have `FIELDS` help text; `config diff` auditing |
 
-### 4.3 对测试/运维的影响
+### 4.3 Impact on testing/operations
 
-- 需要 `LatencyEstimator` + 世界系 + 标定流程；不是「只改一个 kp」.
-- `aim2 bench` 把「预测律必须不差于 v1」做成门禁；`aim2 sim/replay` 提供可复现对照。
-- 实时调参时任何 `Engine.apply` 都会重建控制器（`_kind` 判断问题），积分/EMA 清零；见 [OPERATIONS §6.3](../OPERATIONS.md#63-瞄准控制)。
+- `LatencyEstimator` + world frame + calibration flow are required; it is not "just change one kp".
+- `aim2 bench` turns "the predictive law must not be worse than v1" into a gate; `aim2 sim/replay` provide reproducible comparisons.
+- during live tuning any `Engine.apply` rebuilds the controller (the `_kind` check problem) and clears integral/EMA; see [OPERATIONS §6.3](../OPERATIONS.md#63-aimingcontrol).
 
 ---
 
-## 5. 证据与代码位置
+## 5. Evidence and code locations
 
-| 结论 | 位置 |
+| Conclusion | Location |
 |---|---|
-| 延迟积分器模型 | `control/controller.py` 模块 docstring |
-| 速率归一化 | `PredictiveAim.step` 的 `scale = clamp(dt/apply_s, ...)` |
-| 前馈在 kp 外 + 限幅 | `PredictiveAim.step` 的 `ff_x/ff_y` |
-| 条件积分 + 余量投影 | `PredictiveAim.step` 的 `integral_gate` / `headroom` |
-| 增益调度 | `PredictiveAim.step` 的 `smoothstep(near_px, far_px, dist)` |
-| 延迟辨识 | `LatencyEstimator._estimate` |
-| 换靶重置 | `Engine.step` 的 `_ctrl_tid` 分支 |
-| v1 仿真结论 | `src/dma/aim.py` docstring（D=2/3 的过冲/滞后） |
-| v1 Smith 前馈结论 | `src/dma/predict.py` docstring |
-| 闭环对比 | `docs/UPGRADE_REPORT.md` §3.1、`sim/harness.py` |
+| Delayed-integrator model | `control/controller.py` module docstring |
+| Rate normalisation | `scale = clamp(dt/apply_s, ...)` in `PredictiveAim.step` |
+| Feedforward outside kp + clamping | `ff_x/ff_y` in `PredictiveAim.step` |
+| Conditional integration + headroom projection | `integral_gate` / `headroom` in `PredictiveAim.step` |
+| Gain scheduling | `smoothstep(near_px, far_px, dist)` in `PredictiveAim.step` |
+| Latency identification | `LatencyEstimator._estimate` |
+| Reset on target switch | the `_ctrl_tid` branch in `Engine.step` |
+| v1 simulation conclusions | `src/dma/aim.py` docstring (overshoot/lag at D=2/3) |
+| v1 Smith feedforward conclusions | `src/dma/predict.py` docstring |
+| Closed-loop comparison | `docs/MEASUREMENTS.md` §4, `sim/harness.py` |
 
 ---
 
-## 6. 何时重新评估
+## 6. When to re-evaluate
 
-- 采集从 60 fps 提升到 120/240 fps：重跑 `aim2 bench`，确认 `kp` 调度仍合适（速率归一化保证量纲不变，但检测噪声谱会变）。
-- 出现可变延迟/抖动（WiFi 串口、USB hub、游戏输入 tick 不稳）：考虑增益随 `confidence` 自适应，或对 `loop_s` 加方差惩罚。
-- 引入带 head/teammate 的模型后，选靶/融合误差成为主误差源：控制律不是瓶颈，不要再加增益。
-- 若未来能拿到游戏输入 tick 的精确时间（驱动/API），可把 `L_apply` 从估计值改为测量值，`latency_split` 可以固定为物理比例。
+- Capture goes from 60 fps to 120/240 fps: rerun `aim2 bench` and confirm the `kp` schedule is still appropriate (rate normalisation keeps the dimension unchanged, but the detection noise spectrum changes).
+- Variable latency/jitter appears (WiFi serial, USB hub, unstable game input tick): consider adaptive gain based on `confidence`, or add a variance penalty to `loop_s`.
+- After introducing models with head/teammate, target selection/fusion error becomes the dominant error source: the control law is not the bottleneck, do not add gain.
+- If the exact game input tick timing becomes available in the future (driver/API), `L_apply` can change from an estimate to a measurement, and `latency_split` can be fixed at the physical ratio.
 
 ---
 
-本文档对应 schema_version 2 与 src/dma 布局，改动代码请同步更新。
+This document corresponds to schema_version 2 and the src/dma layout; please update it when the code changes.
