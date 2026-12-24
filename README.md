@@ -10,6 +10,7 @@
 > Do not use this project in any competitive or ranked setting. Automated aiming
 > violates the terms of service of most online games and may lead to permanent bans.
 > See [DISCLAIMER](DISCLAIMER.md).
+> Welcome to contact us and discuss more possibilities for our products. https://t.me/+rQwp6aIPYrM3YjE1
 
 </div>
 
